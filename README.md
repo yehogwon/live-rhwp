@@ -21,4 +21,6 @@ Prints ink F1 per page and writes diff images (red: only Hancom, blue: only view
 
 **Test.** `npx playwright install chromium-headless-shell` once, then `npm test` and `npm run typecheck`.
 
+**Commits** follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, types `feat fix docs test refactor perf chore`, scopes `server viewer fonts tools`.
+
 Fixtures in `test/fixtures/` are from rhwp's `samples/` (MIT).
