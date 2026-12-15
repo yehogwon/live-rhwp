@@ -17,8 +17,8 @@ worker.onmessage = ({ data }) => {
   if (data.type === 'error' || data.type === 'stale') p.reject(new Error(data.message ?? 'stale'));
   else p.resolve(data);
 };
-function call(key, message) {
-  return new Promise((resolve, reject) => { pending.set(key, { resolve, reject }); worker.postMessage(message); });
+function call(key, message, transfer = []) {
+  return new Promise((resolve, reject) => { pending.set(key, { resolve, reject }); worker.postMessage(message, transfer); });
 }
 
 const viewer = new Viewer($('scroller'), {
@@ -52,6 +52,10 @@ $('page-input').onchange = (e) => { viewer.goToPage(Number(e.target.value) - 1);
 
 // --- files ---
 const currentPath = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+const DROPPED = 'dropped/';
+/** Files dropped onto the window, by id: { name, file, handle?, lastModified }. A handle lets us re-read the file when it changes. */
+const dropped = new Map();
+let dropCount = 0;
 
 function setStatus(text, kind = '', title = '') {
   $('status').textContent = text;
@@ -73,6 +77,37 @@ function renderFileList() {
   }) : [Object.assign(document.createElement('li'), { className: 'empty', textContent: 'no .hwp / .hwpx files' })]));
 }
 
+function renderDroppedList() {
+  const open = currentPath();
+  $('dropped-section').hidden = dropped.size === 0;
+  $('dropped').replaceChildren(...[...dropped].map(([id, d]) => {
+    const a = document.createElement('a');
+    a.href = '#/' + DROPPED + id;
+    a.textContent = d.name;
+    a.title = d.handle ? d.name + ' (reloads when the file changes)' : d.name + ' (snapshot: this browser cannot watch dropped files)';
+    if (DROPPED + id === open) a.className = 'open';
+    const remove = Object.assign(document.createElement('button'), { className: 'remove', textContent: '×', title: 'Remove from list' });
+    remove.onclick = (e) => {
+      e.preventDefault();
+      dropped.delete(id);
+      if (currentPath() === DROPPED + id) location.hash = files.length ? '#/' + encodeURI(files[0]) : '';
+      renderDroppedList();
+    };
+    const li = document.createElement('li');
+    li.append(a, remove);
+    return li;
+  }));
+}
+
+async function readSource(path) {
+  if (!path.startsWith(DROPPED)) return { path };
+  const d = dropped.get(path.slice(DROPPED.length));
+  if (!d) throw new Error('dropped file is no longer in the list');
+  const file = d.handle ? await d.handle.getFile() : d.file;
+  d.lastModified = file.lastModified;
+  return { bytes: await file.arrayBuffer() };
+}
+
 async function refreshFiles() {
   const res = await (await fetch('/api/files')).json();
   $('root').textContent = res.root;
@@ -84,12 +119,13 @@ async function refreshFiles() {
 /** Opens path; on failure (e.g. a save caught mid-write) the previous pages stay on screen. */
 async function load(path, { keepPosition }) {
   const mySeq = ++seq;
-  $('current').textContent = path || 'no file open';
+  $('current').textContent = path.startsWith(DROPPED) ? dropped.get(path.slice(DROPPED.length))?.name ?? path : path || 'no file open';
   if (!path) { viewer.clear(); return; }
   setStatus('loading…');
   let opened;
   try {
-    opened = await call(`open:${mySeq}`, { type: 'open', seq: mySeq, path });
+    const source = await readSource(path);
+    opened = await call(`open:${mySeq}`, { type: 'open', seq: mySeq, ...source }, source.bytes ? [source.bytes] : []);
     await loadFonts(opened.fontNames, opened.unavailableFonts); // the same faces for display that the worker measured with
   } catch (err) {
     if (mySeq === seq) setStatus('failed: ' + err.message, 'bad');
@@ -115,7 +151,50 @@ async function load(path, { keepPosition }) {
     ].filter(Boolean).join('\n'));
 }
 
-window.addEventListener('hashchange', () => { renderFileList(); load(currentPath(), { keepPosition: false }); });
+window.addEventListener('hashchange', () => { renderFileList(); renderDroppedList(); load(currentPath(), { keepPosition: false }); });
+
+// --- drag and drop ---
+const isDocName = (name) => /\.(hwp|hwpx)$/i.test(name);
+let dragDepth = 0;
+window.addEventListener('dragenter', (e) => { if (e.dataTransfer?.types.includes('Files')) { dragDepth++; document.body.classList.add('dropping'); } });
+window.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dropping'); } });
+window.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', async (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('dropping');
+  // Handles must be requested during the event, before any await.
+  const items = [...e.dataTransfer.items].filter((item) => item.kind === 'file').map((item) => ({
+    file: item.getAsFile(),
+    handle: item.getAsFileSystemHandle ? item.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null),
+  }));
+  let last = null;
+  for (const { file, handle } of items) {
+    if (!file || !isDocName(file.name)) continue;
+    const h = await handle;
+    const id = String(++dropCount);
+    dropped.set(id, { name: file.name, file, handle: h?.kind === 'file' ? h : null, lastModified: file.lastModified });
+    last = id;
+  }
+  if (!last) { setStatus('drop a .hwp or .hwpx file', 'bad'); return; }
+  renderDroppedList();
+  location.hash = '#/' + DROPPED + last;
+});
+
+// Dropped files with a handle reload when their modification time changes.
+setInterval(async () => {
+  const path = currentPath();
+  if (!path.startsWith(DROPPED)) return;
+  const d = dropped.get(path.slice(DROPPED.length));
+  if (!d?.handle) return;
+  try {
+    const file = await d.handle.getFile();
+    if (file.lastModified !== d.lastModified) load(path, { keepPosition: true });
+  } catch {
+    setStatus('dropped file is no longer readable', 'bad');
+  }
+}, 1000);
 
 const events = new EventSource('/api/events');
 events.addEventListener('change', (e) => {

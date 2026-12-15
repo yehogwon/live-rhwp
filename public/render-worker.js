@@ -36,11 +36,16 @@ function memosOf(doc) {
   return memos;
 }
 
-async function open(seq, path) {
+/** source: { path } of a file in the served directory, or { bytes } of a dropped file. */
+async function open(seq, source) {
   await ready;
-  const res = await fetch('/api/file?path=' + encodeURIComponent(path));
-  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
+  let bytes;
+  if (source.bytes) bytes = new Uint8Array(source.bytes);
+  else {
+    const res = await fetch('/api/file?path=' + encodeURIComponent(source.path));
+    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+    bytes = new Uint8Array(await res.arrayBuffer());
+  }
   let next = new HwpDocument(bytes);
   const { names } = requestedNames(next);
   const unavailable = await unavailableSourceFonts(next);
@@ -60,7 +65,7 @@ async function open(seq, path) {
 self.onmessage = async ({ data }) => {
   const { type, seq } = data;
   try {
-    if (type === 'open') postMessage({ type: 'opened', seq, ...(await open(seq, data.path)) });
+    if (type === 'open') postMessage({ type: 'opened', seq, ...(await open(seq, data.bytes ? { bytes: data.bytes } : { path: data.path })) });
     else if (type === 'render') {
       if (seq !== docSeq) return postMessage({ type: 'stale', seq, page: data.page });
       postMessage({ type: 'page', seq, page: data.page, svg: doc.renderPageSvg(data.page) });
