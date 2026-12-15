@@ -7,6 +7,8 @@ npm install
 npm start -- path/to/docs [--port 7800] [--host 127.0.0.1] [--fonts dir]... [--rhwp pkg-dir]
 ```
 
+Or without a clone: `npx github:yehogwon/live-rhwp path/to/docs`.
+
 Zoom with the toolbar, ⌘/Ctrl +/−/0, or pinch / ⌘-scroll. Memos float beside the page; the 메모 button hides them. `--rhwp` loads another rhwp build (a `wasm-pack --target web` `pkg/`, e.g. from rhwp's `devel` branch) instead of the npm `@rhwp/core`. Needs Node ≥ 23.6.
 
 **Fonts.** The document's fonts are served from `--fonts` folders, Hancom Office's bundle, `/Library/Fonts`, `~/Library/Fonts` and Microsoft Office's bundle, in that order, and repaired where Chrome misdraws them (e.g. Hancom's 한컴바탕 drawing 크 as ㅋ). Hancom's `.HFT` fonts can't be loaded by a browser. They're drawn with the font Hancom's own `fontinfo.dat` pairs them with: first their official TrueType/OpenType twin (한양신명조 → HY신명조, 한양중고딕 → HY중고딕, …), else Hancom's substitute (함초롬바탕, …). The status bar's tooltip lists each one and the twin to add for exact shapes; twins ship with Hancom Office and Korean Microsoft Office for Windows (`C:\Windows\Fonts`). Copy them into a `--fonts` folder; it's re-scanned on reload.

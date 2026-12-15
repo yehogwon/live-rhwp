@@ -5,14 +5,19 @@
   "type": "module",
   "license": "MIT",
   "bin": {
-    "live-rhwp": "src/cli.ts"
+    "live-rhwp": "dist/cli.js"
   },
+  "files": [
+    "dist",
+    "public"
+  ],
   "engines": {
     "node": ">=23.6"
   },
   "scripts": {
     "start": "node src/cli.ts",
     "typecheck": "tsc --noEmit",
+    "prepare": "tsc -p tsconfig.build.json",
     "test": "node --test test/",
     "compare": "node tools/compare.ts",
     "build:rhwp": "scripts/build-rhwp.sh",
