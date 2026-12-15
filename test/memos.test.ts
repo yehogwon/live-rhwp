@@ -17,29 +17,32 @@ test('memos show in a pane beside the page, anchored to their text, and can be h
 
   const shown = await page.evaluate(() => {
     const v = (window as any).viewer;
-    const memo = document.querySelector('.memo')!;
+    const memo = document.querySelector('.memo') as HTMLElement;
     const pageEl = memo.closest('.page') as HTMLElement;
-    const p = v.pages[Number(pageEl.dataset.page)];
     return {
       text: memo.querySelector('.memo-text')!.textContent,
       author: memo.querySelector('.memo-head span')!.textContent,
       boxes: pageEl.querySelectorAll('.memo-lines rect').length,
-      pageWidth: pageEl.offsetWidth, sheetWidth: (pageEl.querySelector('.sheet') as HTMLElement).offsetWidth,
-      expected: Math.round((p.width + v.memoWidth) * v.zoom),
+      paperRight: pageEl.getBoundingClientRect().right,
+      memoLeft: memo.getBoundingClientRect().left,
+      reserved: parseFloat(getComputedStyle(pageEl).marginRight),
+      expectedReserve: v.memoWidth * v.zoom,
     };
   });
   assert.equal(shown.text, '메모 테스트 3');
   assert.equal(shown.author, 'tester');
   assert.ok(shown.boxes >= 1, 'anchored range is boxed');
-  assert.ok(Math.abs(shown.pageWidth - shown.expected) <= 1 && shown.pageWidth > shown.sheetWidth, JSON.stringify(shown));
+  // Balloons float beside the paper, in room reserved next to it.
+  assert.ok(shown.memoLeft > shown.paperRight, JSON.stringify(shown));
+  assert.ok(Math.abs(shown.reserved - shown.expectedReserve) <= 1, JSON.stringify(shown));
 
   await page.click('#memos-toggle');
   const hidden = await page.evaluate(() => ({
     memos: document.querySelectorAll('.memo').length,
-    widths: [...document.querySelectorAll('.page')].map((el) => (el as HTMLElement).offsetWidth - (el.querySelector('.sheet') as HTMLElement).offsetWidth),
+    reserved: [...document.querySelectorAll('.page')].map((el) => parseFloat(getComputedStyle(el).marginRight)),
   }));
   assert.equal(hidden.memos, 0);
-  assert.ok(hidden.widths.every((w) => Math.abs(w) <= 1), JSON.stringify(hidden));
+  assert.ok(hidden.reserved.every((m) => m === 0), JSON.stringify(hidden));
 });
 
 test('documents without memos get no memo pane or toggle', async (t) => {

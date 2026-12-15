@@ -36,6 +36,7 @@ function unstretchGlyphs(root) {
 
 const HWPUNIT_PER_PX = 75; // 7200 HWPUNIT per inch, 96 px per inch
 const MEMO_GAP = 6;
+const MEMO_OFFSET = 14; // gap between the paper edge and the balloons
 
 /** "2026-12-07T16:41:14Z" -> "2026/12/07 16:41", the digits as stored, as Hancom shows them. */
 function memoDate(iso) {
@@ -59,7 +60,7 @@ function renderMemos(layer, memos, pageWidth) {
     head.append(Object.assign(document.createElement('span'), { textContent: m.author ?? '' }),
       Object.assign(document.createElement('span'), { textContent: memoDate(m.date) }));
     el.append(head, Object.assign(document.createElement('div'), { className: 'memo-text', textContent: m.text ?? '' }));
-    el.style.left = pageWidth + MEMO_GAP + 'px';
+    el.style.left = pageWidth + MEMO_OFFSET + 'px';
     layer.append(el);
     return el;
   });
@@ -78,7 +79,7 @@ function renderMemos(layer, memos, pageWidth) {
     const last = m.rects[m.rects.length - 1];
     const y = last.y + last.height / 2;
     const guide = document.createElementNS(svgNs, 'polyline');
-    guide.setAttribute('points', `${last.x + last.width},${y} ${pageWidth},${y} ${pageWidth + MEMO_GAP},${top + 10}`);
+    guide.setAttribute('points', `${last.x + last.width},${y} ${pageWidth},${y} ${pageWidth + MEMO_OFFSET},${top + 10}`);
     guide.setAttribute('stroke', m.shape.lineColor);
     lines.append(guide);
   });
@@ -209,7 +210,7 @@ export class Viewer {
 
   // --- memos ---
 
-  /** Widens every page by the memo pane while memos are shown, as Hancom does. */
+  /** Reserves room beside every page for the memo balloons while memos are shown. */
   applyMemoPane() {
     const width = this.showMemos ? this.memoWidth : 0;
     this.container.style.setProperty('--mw', String(width));

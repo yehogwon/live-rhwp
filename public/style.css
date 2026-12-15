@@ -56,9 +56,11 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 /* Pages stay paper-white in both themes: the SVG is the document as printed. */
 .page {
   position: relative; flex: none; background: #fff; box-shadow: 0 0 0 1px var(--rule-firm);
-  width: calc((var(--w) + var(--mw, 0)) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px);
+  width: calc(var(--w) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px);
+  /* Room for the memo balloons, which float beside the paper rather than on it. */
+  margin-right: calc(var(--mw, 0) * var(--zoom) * 1px);
 }
-.sheet { width: calc(var(--w) * var(--zoom) * 1px); height: 100%; }
+.sheet { width: 100%; height: 100%; }
 .sheet svg { display: block; width: 100%; height: 100%; }
 /* Memo pane, laid out in page px and scaled with the page. */
 .memo-layer {
@@ -68,11 +70,11 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 .memo-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .memo-lines rect, .memo-lines polyline { fill: none; stroke-width: 0.75; }
 .memo {
-  position: absolute; width: calc((var(--mw) - 12) * 1px); border: 1px solid; padding: 3px 5px 4px;
-  font: 11px/1.35 "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; color: #000;
+  position: absolute; width: calc((var(--mw) - 22) * 1px); border: 1px solid; border-radius: 4px; padding: 4px 6px 5px;
+  font: 400 10.5px/1.4 "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; color: #2a2a2a;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06), 0 3px 10px rgba(0, 0, 0, .08);
   pointer-events: auto; overflow-wrap: anywhere; white-space: pre-wrap;
 }
-.memo-head { display: flex; justify-content: space-between; font-size: 9px; color: #333; margin-bottom: 3px; }
-.memo-head span:last-child { color: #999; }
-.memo-text { font-weight: 600; }
+.memo-head { display: flex; justify-content: space-between; font-size: 9px; color: #666; margin-bottom: 2px; }
+.memo-head span:last-child { color: #9a9a9a; }
 #memos-toggle[aria-pressed="true"] { border-color: var(--accent-ink); color: var(--accent-ink); }
