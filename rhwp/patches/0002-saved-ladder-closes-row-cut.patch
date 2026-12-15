@@ -1,0 +1,80 @@
+When a table splits across pages, rhwp re-measures each row's content for the
+cut. A cell that reserves room for a floating picture with empty paragraphs
+was counted twice (picture plus the empty lines), 63 px more than Hancom's
+saved line ladder and than rhwp's own layout, so the next row no longer fit
+and moved whole to the next page where Hancom splits it. For unedited HWPX,
+a row whose cells all close their saved ladder inside the measured row now
+cuts at the measured height. Seen in a 연차보고서 HWPX, pages 22-24.
+
+diff --git a/src/renderer/typeset/table/block/prepare.rs b/src/renderer/typeset/table/block/prepare.rs
+index d420eaf6..05c1847c 100644
+--- a/src/renderer/typeset/table/block/prepare.rs
++++ b/src/renderer/typeset/table/block/prepare.rs
+@@ -14,6 +14,54 @@ use crate::renderer::typeset::{
+ 
+ use super::{BlockTableInput, SplitTableEntry};
+ 
++/// Every single-row cell of the row closes its saved line ladder (plus padding)
++/// inside the measured row. Re-stacking such a cell's content counts a floating
++/// picture and the empty lines saved to reserve its place twice. A rewound line
++/// is a saved page restart unless the next line resumes past the ladder.
++fn stored_ladder_closes_within_row(
++    table: &crate::model::table::Table,
++    row: usize,
++    measured: f64,
++    dpi: f64,
++) -> bool {
++    use crate::model::paragraph::LineSeg;
++    let mut any = false;
++    for cell in table.cells.iter().filter(|c| c.row as usize == row && c.row_span == 1) {
++        if cell.dirty_flag
++            || cell.paragraphs.iter().any(|p| {
++                p.line_segs.is_empty() || p.stored_text_partition_is_dirty() || p.cell_format_vpos_dirty
++            })
++        {
++            return false;
++        }
++        let lines: Vec<&LineSeg> = cell.paragraphs.iter().flat_map(|p| p.line_segs.iter()).collect();
++        let mut end = 0i64;
++        let mut previous_pos: Option<i64> = None;
++        for (i, seg) in lines.iter().enumerate() {
++            if seg.tag & LineSeg::TAG_IMPLEMENTATION_PROPERTY != 0 || seg.line_height <= 0 || seg.vertical_pos < 0 {
++                return false;
++            }
++            let pos = i64::from(seg.vertical_pos);
++            if previous_pos.is_some_and(|prev| pos < prev) {
++                let resumes = lines.get(i + 1).is_some_and(|next| i64::from(next.vertical_pos) >= end);
++                if !resumes {
++                    return false;
++                }
++                continue;
++            }
++            previous_pos = Some(pos);
++            end = end.max(pos + i64::from(seg.line_height));
++        }
++        let pad = cell.effective_padding(&table.padding);
++        let total = end + i64::from(pad.top) + i64::from(pad.bottom);
++        if total > i64::from(i32::MAX) || hwpunit_to_px(total as i32, dpi) > measured + 0.5 {
++            return false;
++        }
++        any = true;
++    }
++    any
++}
++
+ /// 앞 쪽의 빈 줄 뒤에 새 쪽으로 이월한 표의 저장 끝이 이어지는지 확인한다.
+ fn deferred_table_previous_page_blanks(
+     paragraphs: &[crate::model::paragraph::Paragraph],
+@@ -290,6 +338,12 @@ impl TypesetEngine {
+                     // the authoritative row height. Recomputing this whole row from
+                     // cell_units would add the same Square flow band again.
+                     mt.row_heights[r]
++                } else if has_single_row_cells
++                    && st.profile.hwpx_stored_layout()
++                    && !st.profile.session_edited()
++                    && stored_ladder_closes_within_row(row_geometry_table, r, mt.row_heights[r], self.dpi)
++                {
++                    mt.row_heights[r]
+                 } else if has_single_row_cells {
+                     layout_engine.row_cut_content_height(row_geometry_table, r, &[], &[], styles)
+                 } else {
