@@ -69,7 +69,7 @@ test('opening another file empties the panel first; the 로그 panel lists loads
   const held = new Promise<void>((r) => { release = r; });
   await page.route('**/api/file?path=footnote-01.hwp', async (route) => { await held; await route.continue(); });
   await page.evaluate(() => { location.hash = '#/footnote-01.hwp'; });
-  await page.waitForFunction(() => document.getElementById('status')?.textContent === 'updating…');
+  await page.waitForFunction(() => document.getElementById('status')?.textContent === 'loading…');
   assert.equal(await page.locator('.page').count(), 0);
   release();
   await page.waitForSelector('body[data-revision="2"]');

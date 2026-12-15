@@ -174,7 +174,7 @@ async function load(path, { keepPosition }) {
     $('memos-toggle').hidden = true;
   }
   if (!path) { setStatus(''); return; }
-  setStatus('updating…');
+  setStatus(keepPosition ? 'updating…' : 'loading…');
   let opened;
   try {
     const source = await readSource(path);
