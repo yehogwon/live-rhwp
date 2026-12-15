@@ -15,6 +15,4 @@ Options: `--port 7800`, `--host 127.0.0.1`, `--fonts <dir>` (extra font folder, 
 
 **Compare with Hancom:** `npm run compare -- doc.hwpx hancom-print.pdf --out compare-out` (needs Ghostscript).
 
-**Test:** `npx playwright install chromium-headless-shell`, then `npm test`.
-
-Commits follow [Conventional Commits](https://www.conventionalcommits.org) (`type(scope): summary`). Test fixtures are from rhwp's `samples/` (MIT), plus a Gowun Dodum subset (OFL).
+Test fixtures are from rhwp's `samples/` (MIT), plus a Gowun Dodum subset (OFL).
