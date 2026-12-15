@@ -1,0 +1,41 @@
+When a table row breaks across pages at a saved restart (a cell paragraph whose
+first line goes back to vpos 0) and the next unit is too tall for the page,
+Hancom still draws the first fragment down to its saved first frame
+(table height), which closes at the page's row space, and aligns the cell's
+first-page content inside that band. rhwp accepted the saved frame only within
+the line spacing trimmed at the restart, and applied the in-band alignment only
+to HWP5. For HWPX, a saved frame that closes exactly at the row space is now
+accepted, and the alignment rule covers HWPX. Seen in a 연차보고서 HWPX, page 44.
+
+diff --git a/src/renderer/layout/table_layout.rs b/src/renderer/layout/table_layout.rs
+index f62a9cd0..5e3ee7c2 100644
+--- a/src/renderer/layout/table_layout.rs
++++ b/src/renderer/layout/table_layout.rs
+@@ -14603,7 +14603,7 @@ content_cell_y + pad_top + match cell.vertical_align {
+         cell: &crate::model::table::Cell,
+     ) -> Option<(usize, i32)> {
+         let profile = self.profile.get();
+-        if !profile.hwp5_stored_pagination_layout()
++        if !(profile.hwp5_stored_pagination_layout() || profile.hwpx_stored_layout())
+             || profile.session_edited()
+             || self
+                 .render_normalization
+diff --git a/src/renderer/typeset/table/continuation/fragment/emit.rs b/src/renderer/typeset/table/continuation/fragment/emit.rs
+index db00a86f..5d964292 100644
+--- a/src/renderer/typeset/table/continuation/fragment/emit.rs
++++ b/src/renderer/typeset/table/continuation/fragment/emit.rs
+@@ -728,9 +728,13 @@ impl TypesetEngine {
+                     // 본문을 채우는 원본 프레임은 첫 조각 빈 밴드 경로가 상자와 이어받기를 함께
+                     // 소유한다(form-002 hwpx 7→8쪽: 이어받는 행 상자 = 저장 행 − 첫 프레임).
+                     // 같은 저장 구조면 원본 형식과 무관하다(form-002 hwp·hwpx 쌍둥이 정본이 같다).
++                    // A saved frame that closes exactly at the page's row space is this page's box
++                    // even when the unit after the restart (a picture, say) left a wider band.
++                    let frame_closes_page = st.profile.hwpx_stored_layout()
++                        && (frame_height - avail_for_rows).abs() <= 0.5;
+                     if !body_filling_source_frame
+                         && frame_height > partial_height + 0.5
+-                        && frame_height <= partial_height + reset_trim + 0.5
++                        && (frame_height <= partial_height + reset_trim + 0.5 || frame_closes_page)
+                         && frame_height <= avail_for_rows + 0.5
+                         && layout_engine.row_cut_ends_at_stored_page_reset(
+                             table,
