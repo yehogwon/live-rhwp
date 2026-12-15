@@ -3,14 +3,16 @@ import { parseArgs } from 'node:util';
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { startServer } from './server.ts';
+import { defaultFontDirs } from './fonts.ts';
 
-const USAGE = 'usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1]';
+const USAGE = 'usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1] [--fonts <dir>]...';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     port: { type: 'string', default: '7800' },
     host: { type: 'string', default: '127.0.0.1' },
+    fonts: { type: 'string', multiple: true, default: [] },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -28,6 +30,13 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
   process.exit(2);
 }
 
-const server = await startServer({ root, port, host: values.host });
+const extraFontDirs = values.fonts.map((d) => resolve(d));
+for (const d of extraFontDirs) {
+  if (!statSync(d, { throwIfNoEntry: false })?.isDirectory()) {
+    console.error(`live-rhwp: not a font directory: ${d}`);
+    process.exit(2);
+  }
+}
+const server = await startServer({ root, port, host: values.host, fontDirs: defaultFontDirs(extraFontDirs) });
 console.log(`live-rhwp: watching ${root}`);
 console.log(`live-rhwp: open ${server.url}`);

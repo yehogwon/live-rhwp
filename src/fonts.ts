@@ -1,0 +1,253 @@
+import { open, readdir, stat, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, extname } from 'node:path';
+
+/** One face inside a font file (a .ttc holds several). */
+export interface FontFaceEntry {
+  id: string;
+  file: string;
+  index: number;
+  families: string[]; // every family / full / PostScript name the face declares, in any language
+  weight: number;
+  italic: boolean;
+}
+
+const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.ttc']);
+const HANCOM_APP = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF';
+const OFFICE_APPS = ['Word', 'Excel', 'PowerPoint', 'Outlook', 'OneNote']
+  .map((app) => `/Applications/Microsoft ${app}.app/Contents/Resources/DFonts`);
+
+/** Search order; the first file that declares a family wins. Hancom's own fonts come first since they are what Hancom draws with. */
+export function defaultFontDirs(extra: string[] = []): string[] {
+  return [...extra, HANCOM_APP, '/Library/Fonts', join(homedir(), 'Library/Fonts'), ...OFFICE_APPS];
+}
+
+async function readAt(fh: import('node:fs/promises').FileHandle, pos: number, len: number): Promise<Buffer> {
+  const buf = Buffer.alloc(len);
+  const { bytesRead } = await fh.read(buf, 0, len, pos);
+  if (bytesRead < len) throw new Error('truncated font');
+  return buf;
+}
+
+function decodeName(platform: number, encoding: number, bytes: Buffer): string | null {
+  if (platform === 3 || platform === 0) {
+    if (bytes.length % 2) return null;
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 2) s += String.fromCharCode(bytes.readUInt16BE(i));
+    return s;
+  }
+  if (platform === 1 && encoding === 0) return bytes.toString('latin1');
+  return null;
+}
+
+async function readFace(fh: import('node:fs/promises').FileHandle, offset: number) {
+  const head = await readAt(fh, offset, 12);
+  const numTables = head.readUInt16BE(4);
+  const dir = await readAt(fh, offset + 12, numTables * 16);
+  const tables = new Map<string, { offset: number; length: number }>();
+  for (let i = 0; i < numTables; i++) {
+    tables.set(dir.toString('latin1', i * 16, i * 16 + 4), { offset: dir.readUInt32BE(i * 16 + 8), length: dir.readUInt32BE(i * 16 + 12) });
+  }
+  const names = new Set<string>();
+  const nameTable = tables.get('name');
+  if (nameTable) {
+    const t = await readAt(fh, nameTable.offset, nameTable.length);
+    const count = t.readUInt16BE(2), strings = t.readUInt16BE(4);
+    for (let i = 0; i < count; i++) {
+      const r = 6 + i * 12;
+      const [platform, encoding, , nameId, length, off] = [0, 2, 4, 6, 8, 10].map((o) => t.readUInt16BE(r + o));
+      if (![1, 4, 6, 16].includes(nameId)) continue;
+      const s = decodeName(platform, encoding, t.subarray(strings + off, strings + off + length))?.trim();
+      if (s) names.add(s);
+    }
+  }
+  let weight = 400, italic = false;
+  const os2 = tables.get('OS/2');
+  if (os2 && os2.length >= 64) {
+    const t = await readAt(fh, os2.offset, 64);
+    weight = t.readUInt16BE(4) || 400;
+    italic = (t.readUInt16BE(62) & 1) === 1;
+  }
+  return { families: [...names], weight, italic };
+}
+
+async function* walk(dir: string): AsyncGenerator<string> {
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+  for (const e of entries) {
+    const full = join(dir, e.name);
+    if (e.isDirectory()) yield* walk(full);
+    else if (FONT_EXTENSIONS.has(extname(e.name).toLowerCase())) yield full;
+  }
+}
+
+/** Lists every face in dirs. Unreadable or malformed files are skipped. */
+export async function scanFonts(dirs: string[]): Promise<FontFaceEntry[]> {
+  const faces: FontFaceEntry[] = [];
+  for (const dir of dirs) {
+    for await (const file of walk(dir)) {
+      let fh;
+      try {
+        fh = await open(file, 'r');
+        const tag = (await readAt(fh, 0, 12));
+        let offsets = [0];
+        if (tag.toString('latin1', 0, 4) === 'ttcf') {
+          const table = await readAt(fh, 12, tag.readUInt32BE(8) * 4);
+          offsets = Array.from({ length: table.length / 4 }, (_, i) => table.readUInt32BE(i * 4));
+        }
+        for (const [index, offset] of offsets.entries()) {
+          const face = await readFace(fh, offset);
+          if (face.families.length) faces.push({ id: String(faces.length), file, index, ...face });
+        }
+      } catch {
+        // not a usable font
+      } finally {
+        await fh?.close();
+      }
+    }
+  }
+  return faces;
+}
+
+// Embedded bitmap strikes: browsers' font sanitizers reject the ones in older Korean fonts, and only outlines are drawn anyway.
+const DROPPED_TABLES = new Set(['EBDT', 'EBLC', 'EBSC']);
+
+/** A face as a standalone SFNT without bitmap tables; browsers only read the first face of a collection. */
+export async function readFaceBytes(face: FontFaceEntry): Promise<Buffer> {
+  const buf = await readFile(face.file);
+  const offset = buf.toString('latin1', 0, 4) === 'ttcf' ? buf.readUInt32BE(12 + face.index * 4) : 0;
+  const records = Array.from({ length: buf.readUInt16BE(offset + 4) }, (_, i) => {
+    const r = offset + 12 + i * 16;
+    return { tag: buf.toString('latin1', r, r + 4), checksum: buf.readUInt32BE(r + 4), offset: buf.readUInt32BE(r + 8), length: buf.readUInt32BE(r + 12) };
+  }).filter((r) => !DROPPED_TABLES.has(r.tag));
+  const numTables = records.length;
+  const headerLen = 12 + numTables * 16;
+  const out = Buffer.alloc(headerLen + records.reduce((n, r) => n + ((r.length + 3) & ~3), 0));
+  const entrySelector = Math.floor(Math.log2(numTables));
+  out.writeUInt32BE(buf.readUInt32BE(offset), 0);
+  out.writeUInt16BE(numTables, 4);
+  out.writeUInt16BE(16 * 2 ** entrySelector, 6);
+  out.writeUInt16BE(entrySelector, 8);
+  out.writeUInt16BE(numTables * 16 - 16 * 2 ** entrySelector, 10);
+  let pos = headerLen;
+  records.forEach((r, i) => {
+    const d = 12 + i * 16;
+    out.write(r.tag, d, 'latin1');
+    out.writeUInt32BE(r.checksum, d + 4);
+    out.writeUInt32BE(pos, d + 8);
+    out.writeUInt32BE(r.length, d + 12);
+    buf.copy(out, pos, r.offset, r.offset + r.length);
+    pos += (r.length + 3) & ~3;
+  });
+  fixCmapGlyphRefs(out);
+  repairGlyf(out);
+  return out;
+}
+
+function tableOffset(font: Buffer, tag: string): number | null {
+  for (let i = 0; i < font.readUInt16BE(4); i++) {
+    const r = 12 + i * 16;
+    if (font.toString('latin1', r, r + 4) === tag) return font.readUInt32BE(r + 8);
+  }
+  return null;
+}
+
+/**
+ * Recomputes composite glyph bounding boxes and maxp's maximums from the glyph data. Hancom's bundled
+ * 한컴바탕/한컴돋움/돋움체/굴림 store syllable boxes 145 units below their jamo, and browsers clip the
+ * jamo outside the stored box (크 drew as ㅋ).
+ */
+function repairGlyf(font: Buffer): void {
+  const glyf = tableOffset(font, 'glyf'), loca = tableOffset(font, 'loca'), head = tableOffset(font, 'head'), maxp = tableOffset(font, 'maxp');
+  if (glyf === null || loca === null || head === null || maxp === null || font.readUInt32BE(maxp) !== 0x00010000) return;
+  const longLoca = font.readInt16BE(head + 50) === 1;
+  const numGlyphs = font.readUInt16BE(maxp + 4);
+  const glyphAt = (i: number) => longLoca ? font.readUInt32BE(loca + i * 4) : font.readUInt16BE(loca + i * 2) * 2;
+  type Box = [number, number, number, number];
+  const cache = new Map<number, { points: number; contours: number; depth: number; box: Box | null }>();
+  let maxPoints = 0, maxContours = 0, maxCompositePoints = 0, maxCompositeContours = 0, maxComponentElements = 0, maxComponentDepth = 0;
+  const readBox = (at: number): Box => [font.readInt16BE(at + 2), font.readInt16BE(at + 4), font.readInt16BE(at + 6), font.readInt16BE(at + 8)];
+  const measure = (g: number, seen: Set<number>): { points: number; contours: number; depth: number; box: Box | null } => {
+    const known = cache.get(g);
+    if (known) return known;
+    const empty = { points: 0, contours: 0, depth: 0, box: null };
+    if (g >= numGlyphs || seen.has(g) || glyphAt(g + 1) <= glyphAt(g)) return empty;
+    const start = glyf + glyphAt(g);
+    const n = font.readInt16BE(start);
+    let result;
+    if (n >= 0) {
+      result = { points: n ? font.readUInt16BE(start + 10 + (n - 1) * 2) + 1 : 0, contours: n, depth: 0, box: n ? readBox(start) : null };
+    } else {
+      seen.add(g);
+      result = { points: 0, contours: 0, depth: 0, box: null as Box | null };
+      let p = start + 10, elements = 0, offsetsOnly = true;
+      for (;;) {
+        const flags = font.readUInt16BE(p);
+        const child = measure(font.readUInt16BE(p + 2), seen);
+        result.points += child.points; result.contours += child.contours;
+        result.depth = Math.max(result.depth, child.depth + 1);
+        elements++;
+        // Boxes are only recomputed for plain offsets; scaled or point-matched components keep the stored box.
+        if (!(flags & 0x0002) || flags & 0x00c8) offsetsOnly = false;
+        else if (child.box) {
+          const [dx, dy] = flags & 0x0001 ? [font.readInt16BE(p + 4), font.readInt16BE(p + 6)] : [font.readInt8(p + 4), font.readInt8(p + 5)];
+          const b = child.box, r = result.box;
+          result.box = r ? [Math.min(r[0], b[0] + dx), Math.min(r[1], b[1] + dy), Math.max(r[2], b[2] + dx), Math.max(r[3], b[3] + dy)]
+            : [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
+        }
+        p += 4 + (flags & 0x0001 ? 4 : 2) + (flags & 0x0008 ? 2 : flags & 0x0040 ? 4 : flags & 0x0080 ? 8 : 0);
+        if (!(flags & 0x0020)) break;
+      }
+      seen.delete(g);
+      maxComponentElements = Math.max(maxComponentElements, elements);
+      if (offsetsOnly && result.box) result.box.forEach((v, i) => font.writeInt16BE(v, start + 2 + i * 2));
+      else result.box = readBox(start);
+    }
+    cache.set(g, result);
+    return result;
+  };
+  for (let g = 0; g < numGlyphs; g++) {
+    const m = measure(g, new Set());
+    if (m.depth === 0) { maxPoints = Math.max(maxPoints, m.points); maxContours = Math.max(maxContours, m.contours); }
+    else {
+      maxCompositePoints = Math.max(maxCompositePoints, m.points); maxCompositeContours = Math.max(maxCompositeContours, m.contours);
+      maxComponentDepth = Math.max(maxComponentDepth, m.depth);
+    }
+  }
+  [maxPoints, maxContours, maxCompositePoints, maxCompositeContours].forEach((v, i) => font.writeUInt16BE(v, maxp + 6 + i * 2));
+  font.writeUInt16BE(maxComponentElements, maxp + 28);
+  font.writeUInt16BE(maxComponentDepth, maxp + 30);
+}
+
+/** Older Korean fonts map unused codes to glyph 0xFFFF, past the glyph count; browsers reject that, so point them at glyph 0. */
+function fixCmapGlyphRefs(font: Buffer): void {
+  const cmap = tableOffset(font, 'cmap'), maxp = tableOffset(font, 'maxp');
+  if (cmap === null || maxp === null) return;
+  const numGlyphs = font.readUInt16BE(maxp + 4);
+  const subtables = new Set<number>();
+  for (let i = 0; i < font.readUInt16BE(cmap + 2); i++) subtables.add(cmap + font.readUInt32BE(cmap + 4 + i * 8 + 4));
+  for (const sub of subtables) {
+    if (font.readUInt16BE(sub) !== 4) continue;
+    const segX2 = font.readUInt16BE(sub + 6);
+    const ends = sub + 14, starts = ends + segX2 + 2, deltas = starts + segX2, ranges = deltas + segX2;
+    for (let s = 0; s < segX2 / 2; s++) {
+      const start = font.readUInt16BE(starts + s * 2), end = font.readUInt16BE(ends + s * 2);
+      const delta = font.readUInt16BE(deltas + s * 2), rangeAt = ranges + s * 2, range = font.readUInt16BE(rangeAt);
+      if (range === 0) {
+        if (start === 0xffff && ((0xffff + delta) & 0xffff) >= numGlyphs) font.writeUInt16BE(1, deltas + s * 2); // end marker must map to glyph 0
+        continue;
+      }
+      if (start > end) continue;
+      for (let c = start; c <= end; c++) {
+        const at = rangeAt + range + (c - start) * 2;
+        if (at + 2 > font.length) break;
+        const g = font.readUInt16BE(at);
+        if (g !== 0 && ((g + delta) & 0xffff) >= numGlyphs) font.writeUInt16BE(0, at);
+      }
+    }
+  }
+}
+
+export async function fontFileMtime(face: FontFaceEntry): Promise<number> {
+  return (await stat(face.file)).mtimeMs;
+}

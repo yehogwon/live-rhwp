@@ -4,6 +4,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { isDocument, listDocuments, watchDocuments } from './watch.ts';
+import { readFaceBytes, scanFonts, type FontFaceEntry } from './fonts.ts';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 const RHWP_DIR = dirname(fileURLToPath(import.meta.resolve('@rhwp/core')));
@@ -20,6 +21,9 @@ const CONTENT_TYPES: Record<string, string> = {
 const STATIC_FILES: Record<string, string> = {
   '/': join(PUBLIC_DIR, 'index.html'),
   '/app.js': join(PUBLIC_DIR, 'app.js'),
+  '/fonts.js': join(PUBLIC_DIR, 'fonts.js'),
+  '/viewer.js': join(PUBLIC_DIR, 'viewer.js'),
+  '/render-worker.js': join(PUBLIC_DIR, 'render-worker.js'),
   '/style.css': join(PUBLIC_DIR, 'style.css'),
   '/rhwp/rhwp.js': join(RHWP_DIR, 'rhwp.js'),
   '/rhwp/rhwp_bg.wasm': join(RHWP_DIR, 'rhwp_bg.wasm'),
@@ -29,6 +33,8 @@ export interface ServerOptions {
   root: string;
   port: number;
   host: string;
+  /** Font directories searched in order; the document's fonts are served from these. */
+  fontDirs: string[];
 }
 
 export interface RunningServer {
@@ -49,7 +55,9 @@ function send(res: ServerResponse, status: number, body: string | Uint8Array, ty
   res.end(body);
 }
 
-export async function startServer({ root, port, host }: ServerOptions): Promise<RunningServer> {
+export async function startServer({ root, port, host, fontDirs }: ServerOptions): Promise<RunningServer> {
+  const fonts: FontFaceEntry[] = await scanFonts(fontDirs);
+  const fontList = JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic })));
   const clients = new Set<ServerResponse>();
   const broadcast = (event: string, data: unknown) => {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -73,6 +81,15 @@ export async function startServer({ root, port, host }: ServerOptions): Promise<
       }
       if (url.pathname === '/api/files') {
         return send(res, 200, JSON.stringify({ root, files: listDocuments(root) }), 'application/json');
+      }
+      if (url.pathname === '/api/fonts') return send(res, 200, fontList, 'application/json');
+      const fontMatch = /^\/api\/fonts\/(\d+)$/.exec(url.pathname);
+      if (fontMatch) {
+        const face = fonts[Number(fontMatch[1])];
+        if (!face) return send(res, 404, 'no such font', 'text/plain');
+        const bytes = await readFaceBytes(face); // before any header, so a failure can still answer 500
+        res.writeHead(200, { 'Content-Type': 'font/ttf', 'Cache-Control': 'max-age=3600' });
+        return res.end(bytes);
       }
       if (url.pathname === '/api/file') {
         const full = resolveDocument(root, url.searchParams.get('path') ?? '');
