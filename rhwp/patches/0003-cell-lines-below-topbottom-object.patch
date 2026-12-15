@@ -1,9 +1,11 @@
 rhwp snaps a paragraph's lines to their saved positions when it holds a
 TopAndBottom floating object, but only in body text. Inside a table cell the
 lines were stacked one after another, so a line Hancom pushed below a floating
-picture group was drawn above it, and the group overflowed the cell. For
-unedited HWPX cells, later lines now keep their saved distance from the first
-line. Seen in a 연차보고서 HWPX, page 14.
+picture group was drawn above it. For unedited HWPX cells, later lines now keep
+their saved distance from the first line. The split-table path also centred
+such a cell on its stacked line height, leaving the object's band out; it now
+also takes the saved line ladder's end when that ladder never rewinds.
+Seen in a 연차보고서 HWPX, pages 14 and 20.
 
 diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
 index 5479abef..80e28515 100755
@@ -34,3 +36,40 @@ index 5479abef..80e28515 100755
              } else {
                  None
              }
+diff --git a/src/renderer/layout/table_partial.rs b/src/renderer/layout/table_partial.rs
+index a7e1d933..efa2b4cc 100644
+--- a/src/renderer/layout/table_partial.rs
++++ b/src/renderer/layout/table_partial.rs
+@@ -2346,6 +2346,24 @@ impl LayoutEngine {
+                         .max(self.calc_non_inline_controls_flow_height(&cell.paragraphs))
+                         .max(self.calc_cell_wrap_objects_bottom_height(&cell.paragraphs, styles))
+                 } else {
++                    // A TopAndBottom object pushes the lines after it; the stacked line height
++                    // leaves that band out. Hancom's saved ladder holds it, when it never rewinds.
++                    let topbottom_ladder_end = (self.profile.get().hwpx_stored_layout()
++                        && !self.profile.get().session_edited()
++                        && cell.paragraphs.iter().any(|p| {
++                            p.controls.iter().any(|c| {
++                                let common = match c {
++                                    Control::Picture(pic) => &pic.common,
++                                    Control::Shape(shape) => shape.common(),
++                                    _ => return false,
++                                };
++                                !common.treat_as_char
++                                    && matches!(common.text_wrap, crate::model::shape::TextWrap::TopAndBottom)
++                            })
++                        }))
++                    .then(|| crate::renderer::stored_cell_monotonic_flow_end_hu(&cell.paragraphs))
++                    .flatten()
++                    .map_or(0.0, |hu| hwpunit_to_px(hu, self.dpi));
+                     self.calc_composed_paras_content_height(
+                         composed_store.eager_slice(),
+                         &cell.paragraphs,
+@@ -2355,6 +2373,7 @@ impl LayoutEngine {
+                     .max(max_inline_h)
+                     .max(self.calc_non_inline_controls_flow_height(&cell.paragraphs))
+                     .max(self.calc_cell_wrap_objects_bottom_height(&cell.paragraphs, styles))
++                    .max(topbottom_ladder_end)
+                 }
+             };
+ 
