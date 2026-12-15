@@ -1,4 +1,5 @@
 // Page view: lazily rendered SVG pages, zoom, and position keeping across reloads.
+import { installCopy } from '/copy.js';
 
 const ZOOM_MIN = 0.25, ZOOM_MAX = 5;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
@@ -108,6 +109,7 @@ export class Viewer {
     scroller.addEventListener('scroll', () => this.reportPage(), { passive: true });
     new ResizeObserver(() => { if (this.fit) this.applyFit(); }).observe(scroller);
     this.installZoomGestures();
+    installCopy(scroller);
   }
 
   /** Shows a new revision of the document. keepPosition: stay on the same spot (live reload). */

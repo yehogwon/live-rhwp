@@ -24,6 +24,7 @@ const STATIC_FILES: Record<string, string> = {
   '/app.js': join(PUBLIC_DIR, 'app.js'),
   '/fonts.js': join(PUBLIC_DIR, 'fonts.js'),
   '/viewer.js': join(PUBLIC_DIR, 'viewer.js'),
+  '/copy.js': join(PUBLIC_DIR, 'copy.js'),
   '/render-worker.js': join(PUBLIC_DIR, 'render-worker.js'),
   '/style.css': join(PUBLIC_DIR, 'style.css'),
 };
