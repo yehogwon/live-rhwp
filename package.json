@@ -1,0 +1,26 @@
+{
+  "name": "live-rhwp",
+  "version": "0.1.0",
+  "description": "Local live-reloading HWP/HWPX viewer built on rhwp",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "live-rhwp": "src/cli.ts"
+  },
+  "engines": {
+    "node": ">=23.6"
+  },
+  "scripts": {
+    "start": "node src/cli.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@rhwp/core": "0.9.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "playwright": "^1.66.0",
+    "typescript": "^7.0.2"
+  }
+}
