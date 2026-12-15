@@ -33,6 +33,56 @@ function unstretchGlyphs(root) {
   });
 }
 
+const HWPUNIT_PER_PX = 75; // 7200 HWPUNIT per inch, 96 px per inch
+const MEMO_GAP = 6;
+
+/** "2026-12-07T16:41:14Z" -> "2026/12/07 16:41", the digits as stored, as Hancom shows them. */
+function memoDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(iso ?? '');
+  return m ? `${m[1]}/${m[2]}/${m[3]} ${m[4]}:${m[5]}` : '';
+}
+
+/** Hancom's memo view: a box around each anchored range, a guide line, and a balloon in the right pane. */
+function renderMemos(layer, memos, pageWidth) {
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const lines = document.createElementNS(svgNs, 'svg');
+  lines.classList.add('memo-lines');
+  layer.replaceChildren(lines);
+  const balloons = memos.map((m) => {
+    const el = document.createElement('div');
+    el.className = 'memo';
+    el.style.borderColor = m.shape.lineColor;
+    el.style.background = m.shape.fillColor;
+    const head = document.createElement('div');
+    head.className = 'memo-head';
+    head.append(Object.assign(document.createElement('span'), { textContent: m.author ?? '' }),
+      Object.assign(document.createElement('span'), { textContent: memoDate(m.date) }));
+    el.append(head, Object.assign(document.createElement('div'), { className: 'memo-text', textContent: m.text ?? '' }));
+    el.style.left = pageWidth + MEMO_GAP + 'px';
+    layer.append(el);
+    return el;
+  });
+  let bottom = 0;
+  memos.forEach((m, i) => {
+    const anchor = m.rects[0];
+    const top = Math.max(anchor ? anchor.y - MEMO_GAP : 0, bottom + MEMO_GAP);
+    balloons[i].style.top = top + 'px';
+    bottom = top + balloons[i].offsetHeight;
+    if (!anchor) return;
+    for (const r of m.rects) {
+      const box = document.createElementNS(svgNs, 'rect');
+      for (const [k, v] of Object.entries({ x: r.x, y: r.y, width: r.width, height: r.height, stroke: m.shape.lineColor })) box.setAttribute(k, v);
+      lines.append(box);
+    }
+    const last = m.rects[m.rects.length - 1];
+    const y = last.y + last.height / 2;
+    const guide = document.createElementNS(svgNs, 'polyline');
+    guide.setAttribute('points', `${last.x + last.width},${y} ${pageWidth},${y} ${pageWidth + MEMO_GAP},${top + 10}`);
+    guide.setAttribute('stroke', m.shape.lineColor);
+    lines.append(guide);
+  });
+}
+
 export class Viewer {
   /** renderPage(index) resolves the page's SVG string for the current document. */
   constructor(scroller, { renderPage, onPageChange, onZoomChange }) {
@@ -43,7 +93,10 @@ export class Viewer {
     this.renderPage = renderPage;
     this.onPageChange = onPageChange;
     this.onZoomChange = onZoomChange;
-    this.pages = []; // { el, width, height, rendered: revision | -1 }
+    this.pages = []; // { el, sheet, width, height, rendered: revision | -1 }
+    this.memos = []; // per page index: memos anchored there
+    this.memoWidth = 0; // memo pane width in px at zoom 1; 0 when the document has no memos
+    this.showMemos = true;
     this.revision = 0;
     this.zoom = 1;
     this.fit = 'width'; // 'width' | 'page' | null (explicit zoom)
@@ -58,7 +111,7 @@ export class Viewer {
   }
 
   /** Shows a new revision of the document. keepPosition: stay on the same spot (live reload). */
-  setDocument(sizes, { keepPosition }) {
+  setDocument(sizes, { keepPosition, memos = [] }) {
     const anchor = keepPosition ? this.anchorAt(this.scroller.clientHeight / 2) : null;
     this.revision++;
     this.queue.clear();
@@ -72,8 +125,11 @@ export class Viewer {
         const el = document.createElement('div');
         el.className = 'page';
         el.dataset.page = String(i);
+        const sheet = document.createElement('div');
+        sheet.className = 'sheet';
+        el.append(sheet);
         this.container.append(el);
-        p = this.pages[i] = { el, rendered: -1 };
+        p = this.pages[i] = { el, sheet, rendered: -1 };
         this.near.observe(el); this.far.observe(el);
       }
       p.width = size.width; p.height = size.height;
@@ -81,6 +137,14 @@ export class Viewer {
       p.el.style.setProperty('--w', String(size.width));
       p.el.style.setProperty('--h', String(size.height));
     });
+    this.memos = sizes.map(() => []);
+    for (const m of memos) {
+      const page = m.rects[0]?.pageIndex ?? (m.parentId !== null ? memos.find((p) => p.id === m.parentId)?.rects[0]?.pageIndex : undefined);
+      if (page !== undefined && this.memos[page]) this.memos[page].push(m);
+    }
+    for (const list of this.memos) list.sort((a, b) => (a.rects[0]?.y ?? 0) - (b.rects[0]?.y ?? 0));
+    this.memoWidth = memos.length ? Math.max(...memos.map((m) => m.shape.width)) / HWPUNIT_PER_PX : 0;
+    this.applyMemoPane();
     if (this.fit) this.applyFit(false); else this.applyZoom(this.zoom);
     if (anchor) this.restoreAnchor(anchor, this.scroller.clientHeight / 2);
     else this.scroller.scrollTop = 0;
@@ -105,7 +169,7 @@ export class Viewer {
     for (const e of entries) {
       if (e.isIntersecting) continue;
       const p = this.pages[Number(e.target.dataset.page)];
-      if (p && p.rendered !== -1) { p.el.replaceChildren(); p.rendered = -1; } // keep the DOM small
+      if (p && p.rendered !== -1) { p.sheet.replaceChildren(); p.layer?.remove(); p.layer = null; p.rendered = -1; } // keep the DOM small
     }
   }
 
@@ -129,8 +193,9 @@ export class Viewer {
         const svg = await this.renderPage(best).catch(() => null);
         if (svg === null || revision !== this.revision) continue;
         const p = this.pages[best];
-        p.el.innerHTML = scopeSvgIds(svg, `p${best}-`);
-        unstretchGlyphs(p.el);
+        p.sheet.innerHTML = scopeSvgIds(svg, `p${best}-`);
+        unstretchGlyphs(p.sheet);
+        this.renderMemoLayer(best);
         p.rendered = revision;
         p.el.dataset.rendered = String(revision);
         await new Promise(requestAnimationFrame); // let the frame paint between pages
@@ -138,6 +203,34 @@ export class Viewer {
     } finally {
       this.rendering = false;
     }
+  }
+
+  // --- memos ---
+
+  /** Widens every page by the memo pane while memos are shown, as Hancom does. */
+  applyMemoPane() {
+    const width = this.showMemos ? this.memoWidth : 0;
+    this.container.style.setProperty('--mw', String(width));
+    for (const [i, p] of this.pages.entries()) if (p.rendered !== -1) this.renderMemoLayer(i);
+  }
+
+  renderMemoLayer(i) {
+    const p = this.pages[i];
+    p.layer?.remove();
+    p.layer = null;
+    if (!this.showMemos || !this.memoWidth) return;
+    p.layer = document.createElement('div');
+    p.layer.className = 'memo-layer';
+    p.el.append(p.layer);
+    renderMemos(p.layer, this.memos[i] ?? [], p.width);
+  }
+
+  setShowMemos(show) {
+    const anchor = this.anchorAt(this.scroller.clientHeight / 2);
+    this.showMemos = show;
+    this.applyMemoPane();
+    if (this.fit) this.applyFit(false);
+    if (anchor) this.restoreAnchor(anchor, this.scroller.clientHeight / 2);
   }
 
   // --- position ---
@@ -187,7 +280,7 @@ export class Viewer {
   applyFit(keep = true) {
     if (!this.pages.length) return;
     const anchor = keep ? this.anchorAt(0) : null;
-    const maxW = Math.max(...this.pages.map((p) => p.width));
+    const maxW = Math.max(...this.pages.map((p) => p.width)) + (this.showMemos ? this.memoWidth : 0);
     const maxH = Math.max(...this.pages.map((p) => p.height));
     const availW = this.scroller.clientWidth - 2 * PAGE_GAP;
     const availH = this.scroller.clientHeight - 2 * PAGE_GAP;

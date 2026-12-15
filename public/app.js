@@ -43,6 +43,11 @@ $('zoom-select').onchange = (e) => {
   const v = e.target.value;
   if (v.startsWith('fit-')) viewer.setFit(v.slice(4)); else if (v !== 'custom') viewer.zoomTo(Number(v));
 };
+$('memos-toggle').onclick = (e) => {
+  const show = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+  e.currentTarget.setAttribute('aria-pressed', String(show));
+  viewer.setShowMemos(show);
+};
 $('page-input').onchange = (e) => { viewer.goToPage(Number(e.target.value) - 1); e.target.blur(); };
 
 // --- files ---
@@ -91,7 +96,8 @@ async function load(path, { keepPosition }) {
     return;
   }
   if (mySeq !== seq) return;
-  viewer.setDocument(opened.pages, { keepPosition });
+  viewer.setDocument(opened.pages, { keepPosition, memos: opened.memos });
+  $('memos-toggle').hidden = opened.memos.length === 0;
   revision++;
   document.body.dataset.revision = String(revision);
   const missing = opened.missingFonts;

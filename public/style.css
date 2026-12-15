@@ -41,7 +41,7 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
   font: inherit; color: var(--text); background: var(--bg-alt);
   border: 1px solid var(--rule-firm); border-radius: 3px; height: 26px;
 }
-#controls button { width: 26px; cursor: pointer; }
+#controls button { min-width: 26px; cursor: pointer; }
 #controls button:hover { border-color: var(--accent-ink); }
 #page-input { width: 3.5em; text-align: right; padding: 0 4px; }
 #pager { color: var(--text-light); margin-right: 10px; }
@@ -55,7 +55,24 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 }
 /* Pages stay paper-white in both themes: the SVG is the document as printed. */
 .page {
-  width: calc(var(--w) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px);
-  flex: none; background: #fff; box-shadow: 0 0 0 1px var(--rule-firm);
+  position: relative; flex: none; background: #fff; box-shadow: 0 0 0 1px var(--rule-firm);
+  width: calc((var(--w) + var(--mw, 0)) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px);
 }
-.page svg { display: block; width: 100%; height: 100%; }
+.sheet { width: calc(var(--w) * var(--zoom) * 1px); height: 100%; }
+.sheet svg { display: block; width: 100%; height: 100%; }
+/* Memo pane, laid out in page px and scaled with the page. */
+.memo-layer {
+  position: absolute; left: 0; top: 0; transform: scale(var(--zoom)); transform-origin: 0 0;
+  width: calc((var(--w) + var(--mw, 0)) * 1px); height: calc(var(--h) * 1px); pointer-events: none;
+}
+.memo-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.memo-lines rect, .memo-lines polyline { fill: none; stroke-width: 0.75; }
+.memo {
+  position: absolute; width: calc((var(--mw) - 12) * 1px); border: 1px solid; padding: 3px 5px 4px;
+  font: 11px/1.35 "맑은 고딕", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; color: #000;
+  pointer-events: auto; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.memo-head { display: flex; justify-content: space-between; font-size: 9px; color: #333; margin-bottom: 3px; }
+.memo-head span:last-child { color: #999; }
+.memo-text { font-weight: 600; }
+#memos-toggle[aria-pressed="true"] { border-color: var(--accent-ink); color: var(--accent-ink); }
