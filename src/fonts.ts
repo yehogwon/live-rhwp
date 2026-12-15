@@ -16,10 +16,16 @@ const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.ttc']);
 const HANCOM_APP = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF';
 const HANCOM_FONT_INFO = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/Fonts/fontinfo.dat';
 
+/** A substitute in Hancom's table; kind T is a TrueType/OpenType font, H a Hancom .HFT font. */
+export interface SubstituteFont {
+  name: string;
+  kind: 'T' | 'H';
+}
+
 /** Hancom's own font substitution: what it draws when a document font is not installed. */
 export interface FontSubstitution {
   /** source name -> substitutes, in Hancom's order ([Subst Fonts - Hangul]) */
-  subst: Record<string, string[]>;
+  subst: Record<string, SubstituteFont[]>;
   /** fallback when no substitute is installed ([Default Fonts KOR] Hangul) */
   defaults: string[];
 }
@@ -38,8 +44,9 @@ export async function readHancomSubstitution(path = HANCOM_FONT_INFO): Promise<F
     // Entries are "name,kind=name,kind" with kind H (Hancom HFT) or T (TrueType).
     if (section === '[Subst Fonts - Hangul]') {
       const [from, to] = line.split('=');
-      const source = from?.split(',')[0]?.trim(), target = to?.split(',')[0]?.trim();
-      if (source && target) (result.subst[source] ??= []).push(target);
+      const source = from?.split(',')[0]?.trim();
+      const [target, kind] = (to ?? '').split(',').map((s) => s.trim());
+      if (source && target) (result.subst[source] ??= []).push({ name: target, kind: kind === 'H' ? 'H' : 'T' });
     } else if (section === '[Default Fonts KOR]' && line.startsWith('Hangul=')) {
       result.defaults = line.slice(7).split(',').filter((_, i) => i % 2 === 0).map((s) => s.trim()).filter(Boolean);
     }

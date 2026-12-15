@@ -66,9 +66,10 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
     '/rhwp/rhwp.js': join(rhwpDir, 'rhwp.js'),
     '/rhwp/rhwp_bg.wasm': join(rhwpDir, 'rhwp_bg.wasm'),
   };
-  const fonts: FontFaceEntry[] = await scanFonts(fontDirs);
-  // version: part of each font URL, so copies cached before a repair change are not reused.
-  const fontList = JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic, version: FONT_REPAIR_VERSION })));
+  // The font folders are scanned again when the viewer loads, so fonts added to them show up without a restart.
+  let fonts: FontFaceEntry[] = await scanFonts(fontDirs);
+  let fontScan = Date.now();
+  const fontList = () => JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic, version: FONT_REPAIR_VERSION })));
   const substitution = JSON.stringify(await readHancomSubstitution());
   const clients = new Set<ServerResponse>();
   const broadcast = (event: string, data: unknown) => {
@@ -94,7 +95,13 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
       if (url.pathname === '/api/files') {
         return send(res, 200, JSON.stringify({ root, files: listDocuments(root) }), 'application/json');
       }
-      if (url.pathname === '/api/fonts') return send(res, 200, fontList, 'application/json');
+      if (url.pathname === '/api/fonts') {
+        if (url.searchParams.has('rescan') && Date.now() - fontScan > 2000) {
+          fonts = await scanFonts(fontDirs);
+          fontScan = Date.now();
+        }
+        return send(res, 200, fontList(), 'application/json');
+      }
       if (url.pathname === '/api/font-substitution') return send(res, 200, substitution, 'application/json');
       const fontMatch = /^\/api\/fonts\/(\d+)$/.exec(url.pathname);
       if (fontMatch) {

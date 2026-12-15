@@ -136,7 +136,8 @@ async function load(path, { keepPosition }) {
   $('memos-toggle').hidden = opened.memos.length === 0;
   revision++;
   document.body.dataset.revision = String(revision);
-  const substituted = opened.unavailableFonts.filter((f) => f.substitute);
+  const twins = opened.unavailableFonts.filter((f) => f.twinUsed);
+  const substituted = opened.unavailableFonts.filter((f) => f.substitute && !f.twinUsed);
   const missing = opened.unavailableFonts.filter((f) => !f.substitute);
   const notes = [
     substituted.length && `${substituted.length} fonts substituted`,
@@ -146,8 +147,11 @@ async function load(path, { keepPosition }) {
     `${opened.pages.length} pages · updated ${new Date().toLocaleTimeString()}${notes.map((n) => ' · ' + n).join('')}`,
     missing.length ? '' : 'ok',
     [
-      substituted.length && "Drawn with Hancom's own substitute (the original is a Hancom .HFT font or not installed):\n" + substituted.map((f) => `  ${f.source} → ${f.substitute}`).join('\n'),
+      twins.length && 'Hancom .HFT fonts drawn with their official TrueType twin:\n' + twins.map((f) => `  ${f.source} → ${f.twin}`).join('\n'),
+      substituted.length && "Drawn with Hancom's own substitute (the original is a Hancom .HFT font or not installed):\n"
+        + substituted.map((f) => `  ${f.source} → ${f.substitute}${f.twin ? `   (exact: add ${f.twin} to a --fonts folder)` : ''}`).join('\n'),
       missing.length && 'No font or substitute found: ' + missing.map((f) => f.source).join(', '),
+      substituted.some((f) => f.twin) && 'Official twins ship with Hancom Office and Korean Microsoft Office for Windows (C:\\Windows\\Fonts); fonts added to a --fonts folder are picked up on reload.',
     ].filter(Boolean).join('\n'));
 }
 

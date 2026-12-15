@@ -1,7 +1,7 @@
 // Supplies the document's real font files to the browser and to rhwp's layout, as rhwp Studio does for host fonts.
 
 let catalog = null; // name (lowercased) -> faces, in the server's search order
-let substitution = null; // Hancom's own table: { subst: {name: [names]}, defaults: [names] }
+let substitution = null; // Hancom's own table: { subst: {name: [{name, kind}]}, defaults: [names] }
 const faceBytes = new Map(); // face id -> Promise<ArrayBuffer>
 const registered = new Set(); // "name|faceId" already added to document.fonts
 /** Faces the browser refused to load; the document falls back to other fonts for them. */
@@ -9,7 +9,8 @@ export const failed = [];
 
 async function loadCatalog() {
   if (catalog) return catalog;
-  const faces = await (await fetch('/api/fonts')).json();
+  // The window asks for a rescan once per page load; the worker reuses that catalog.
+  const faces = await (await fetch(globalThis.document ? '/api/fonts?rescan' : '/api/fonts')).json();
   catalog = new Map();
   for (const face of faces) {
     for (const name of face.families) {
@@ -38,7 +39,7 @@ export async function hancomSubstitute(name) {
   const walk = (n) => {
     if (seen.has(n)) return null;
     seen.add(n);
-    for (const next of subst[n] ?? []) {
+    for (const { name: next } of subst[n] ?? []) {
       if (cat.has(next.toLowerCase())) return next;
       const deeper = walk(next);
       if (deeper) return deeper;
@@ -71,12 +72,25 @@ export function requestedNames(doc) {
   return { plan, names: [...names] };
 }
 
-/** The document's own font faces (not aliases) that no searched font directory has, with Hancom's substitute. */
+/** The official TrueType/OpenType font Hancom pairs with an .HFT font (its table's first T entry), if any. */
+export async function officialTwin(name) {
+  const { subst } = await loadSubstitution();
+  return (subst[name] ?? []).find((s) => s.kind === 'T')?.name ?? null;
+}
+
+/**
+ * The document's own font faces (not aliases) that no searched font directory has, with the font
+ * Hancom substitutes and the official twin that would give the exact shapes once installed.
+ */
 export async function unavailableSourceFonts(doc) {
   const cat = await loadCatalog();
   const { plan } = requestedNames(doc);
   const sources = [...new Set(plan.requests.filter((r) => ![r.source, ...r.primary].some((n) => cat.has(n.toLowerCase()))).map((r) => r.source))];
-  return Promise.all(sources.map(async (source) => ({ source, substitute: await hancomSubstitute(source) })));
+  return Promise.all(sources.map(async (source) => {
+    const twin = await officialTwin(source);
+    const substitute = await hancomSubstitute(source);
+    return { source, substitute, twin, twinUsed: twin !== null && substitute === twin };
+  }));
 }
 
 /**
