@@ -1,0 +1,36 @@
+rhwp snaps a paragraph's lines to their saved positions when it holds a
+TopAndBottom floating object, but only in body text. Inside a table cell the
+lines were stacked one after another, so a line Hancom pushed below a floating
+picture group was drawn above it, and the group overflowed the cell. For
+unedited HWPX cells, later lines now keep their saved distance from the first
+line. Seen in a 연차보고서 HWPX, page 14.
+
+diff --git a/src/renderer/layout/paragraph_layout.rs b/src/renderer/layout/paragraph_layout.rs
+index 5479abef..80e28515 100755
+--- a/src/renderer/layout/paragraph_layout.rs
++++ b/src/renderer/layout/paragraph_layout.rs
+@@ -7209,6 +7209,24 @@ impl LayoutEngine {
+                         None
+                     }
+                 })
++            } else if cell_ctx.is_some()
++                && has_para_topbottom_float
++                && self.profile.get().hwpx_stored_layout()
++                && !self.profile.get().session_edited()
++            {
++                // In a cell the saved vpos is cell-relative. Keep the first line where the flow
++                // put it and place later lines at their saved distance from it, so lines that
++                // Hancom pushed below a TopAndBottom object (a picture group, say) move under it.
++                para.and_then(|p| {
++                    if p.stored_text_partition_dirty {
++                        return None;
++                    }
++                    let range = p.line_segs.get(start_line..end)?;
++                    let first = range.first()?;
++                    (range.len() > 1
++                        && range.windows(2).all(|w| w[1].vertical_pos >= w[0].vertical_pos))
++                    .then_some((first.vertical_pos, y))
++                })
+             } else {
+                 None
+             }
