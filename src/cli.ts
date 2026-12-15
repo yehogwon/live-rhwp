@@ -1,0 +1,33 @@
+#!/usr/bin/env node
+import { parseArgs } from 'node:util';
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { startServer } from './server.ts';
+
+const USAGE = 'usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1]';
+
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
+  options: {
+    port: { type: 'string', default: '7800' },
+    host: { type: 'string', default: '127.0.0.1' },
+    help: { type: 'boolean', short: 'h' },
+  },
+});
+if (values.help) { console.log(USAGE); process.exit(0); }
+if (positionals.length > 1) { console.error(USAGE); process.exit(2); }
+
+const root = resolve(positionals[0] ?? '.');
+if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+  console.error(`live-rhwp: not a directory: ${root}`);
+  process.exit(2);
+}
+const port = Number(values.port);
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  console.error(`live-rhwp: bad port: ${values.port}`);
+  process.exit(2);
+}
+
+const server = await startServer({ root, port, host: values.host });
+console.log(`live-rhwp: watching ${root}`);
+console.log(`live-rhwp: open ${server.url}`);
