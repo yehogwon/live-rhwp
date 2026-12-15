@@ -5,7 +5,6 @@ const $ = (id) => document.getElementById(id);
 let files = [];
 let seq = 0; // one per load; the worker's answers for older loads are dropped
 let revision = 0; // successful loads; tests wait on body[data-revision]
-let openFontsNote = ''; // shown once in the status after the open fonts arrive
 
 // --- rhwp in a worker ---
 const worker = new Worker('/render-worker.js', { type: 'module' });
@@ -58,10 +57,55 @@ const DROPPED = 'dropped/';
 const dropped = new Map();
 let dropCount = 0;
 
-function setStatus(text, kind = '', title = '') {
+/** The short state in the top-right corner; details go to the 로그 panel. */
+function setStatus(text, kind = '') {
   $('status').textContent = text;
   $('status').className = kind;
-  $('status').title = title;
+}
+
+// --- 로그: what happened, newest first (loads, font substitutions, errors) ---
+const LOG_LIMIT = 200;
+const logEntries = [];
+/** kind: '' or 'bad'; details: extra lines shown under the entry. */
+function addLog(text, { kind = '', details = [] } = {}) {
+  logEntries.unshift({ time: new Date(), text, kind, details });
+  logEntries.length = Math.min(logEntries.length, LOG_LIMIT);
+  if (!$('log-panel').hidden) renderLog();
+}
+function renderLog() {
+  $('log-list').replaceChildren(...(logEntries.length ? logEntries.map((e) => {
+    const li = document.createElement('li');
+    li.className = e.kind;
+    const head = document.createElement('div');
+    head.append(Object.assign(document.createElement('time'), { textContent: e.time.toLocaleTimeString() }), ' ', e.text);
+    li.append(head);
+    if (e.details.length) li.append(Object.assign(document.createElement('pre'), { textContent: e.details.join('\n') }));
+    return li;
+  }) : [Object.assign(document.createElement('li'), { className: 'empty', textContent: 'nothing yet' })]));
+}
+function setLogOpen(open) {
+  $('log-panel').hidden = !open;
+  $('log-toggle').setAttribute('aria-pressed', String(open));
+  if (open) renderLog();
+}
+$('log-toggle').onclick = () => setLogOpen($('log-panel').hidden);
+window.addEventListener('keydown', (e) => { if (e.key === 'Escape') setLogOpen(false); });
+window.addEventListener('pointerdown', (e) => {
+  if (!$('log-panel').hidden && !$('log-panel').contains(e.target) && !$('log-toggle').contains(e.target)) setLogOpen(false);
+});
+
+/** What the font setup did for one load, as log lines. */
+function fontReport(opened) {
+  const twins = opened.unavailableFonts.filter((f) => f.twinUsed);
+  const substituted = opened.unavailableFonts.filter((f) => f.substitute && !f.twinUsed);
+  const missing = opened.unavailableFonts.filter((f) => !f.substitute);
+  return [
+    ...(twins.length ? ['Hancom .HFT fonts drawn with their official TrueType twin:', ...twins.map((f) => `  ${f.source} → ${f.twin}`)] : []),
+    ...(substituted.length ? ["Drawn with Hancom's own substitute (a Hancom .HFT font or not installed):",
+      ...substituted.map((f) => `  ${f.source} → ${f.substitute}${f.twin ? `   (exact: add ${f.twin} to a --fonts folder)` : ''}`)] : []),
+    ...(missing.length ? ["No font or substitute found, drawn with rhwp's fallback fonts:", ...missing.map((f) => '  ' + f.source)] : []),
+    ...(opened.fontFailures.length ? ['Fonts the browser refused:', ...opened.fontFailures.map((f) => '  ' + f)] : []),
+  ];
 }
 
 function renderFileList() {
@@ -117,12 +161,20 @@ async function refreshFiles() {
   renderFileList();
 }
 
-/** Opens path; on failure (e.g. a save caught mid-write) the previous pages stay on screen. */
+/**
+ * Opens path. A different file starts from an empty panel; a reload (keepPosition) keeps the old pages
+ * on screen until the new ones are ready, and keeps them on failure (e.g. a save caught mid-write).
+ */
 async function load(path, { keepPosition }) {
   const mySeq = ++seq;
-  $('current').textContent = path.startsWith(DROPPED) ? dropped.get(path.slice(DROPPED.length))?.name ?? path : path || 'no file open';
-  if (!path) { viewer.clear(); return; }
-  setStatus('loading…');
+  const name = path.startsWith(DROPPED) ? dropped.get(path.slice(DROPPED.length))?.name ?? path : path;
+  $('current').textContent = name || 'no file open';
+  if (!keepPosition || !path) {
+    viewer.clear();
+    $('memos-toggle').hidden = true;
+  }
+  if (!path) { setStatus(''); return; }
+  setStatus('updating…');
   let opened;
   try {
     const source = await readSource(path);
@@ -130,7 +182,10 @@ async function load(path, { keepPosition }) {
     await loadFonts(opened.fontNames, opened.unavailableFonts); // the same faces for display that the worker measured with
     await registerOpenFallbacks();
   } catch (err) {
-    if (mySeq === seq) setStatus('failed: ' + err.message, 'bad');
+    if (mySeq === seq) {
+      setStatus('failed', 'bad');
+      addLog(`${name}: failed to open`, { kind: 'bad', details: [err.message] });
+    }
     return;
   }
   if (mySeq !== seq) return;
@@ -138,27 +193,8 @@ async function load(path, { keepPosition }) {
   $('memos-toggle').hidden = opened.memos.length === 0;
   revision++;
   document.body.dataset.revision = String(revision);
-  const installNote = openFontsNote;
-  openFontsNote = '';
-  const twins = opened.unavailableFonts.filter((f) => f.twinUsed);
-  const substituted = opened.unavailableFonts.filter((f) => f.substitute && !f.twinUsed);
-  const missing = opened.unavailableFonts.filter((f) => !f.substitute);
-  const notes = [
-    installNote,
-    substituted.length && `${substituted.length} fonts substituted`,
-    missing.length && `${missing.length} fonts missing`,
-  ].filter(Boolean);
-  setStatus(
-    `${opened.pages.length} pages · updated ${new Date().toLocaleTimeString()}${notes.map((n) => ' · ' + n).join('')}`,
-    missing.length ? '' : 'ok',
-    [
-      twins.length && 'Hancom .HFT fonts drawn with their official TrueType twin:\n' + twins.map((f) => `  ${f.source} → ${f.twin}`).join('\n'),
-      substituted.length && "Drawn with Hancom's own substitute (the original is a Hancom .HFT font or not installed):\n"
-        + substituted.map((f) => `  ${f.source} → ${f.substitute}${f.twin ? `   (exact: add ${f.twin} to a --fonts folder)` : ''}`).join('\n'),
-      missing.length && 'No font or substitute found: ' + missing.map((f) => f.source).join(', ')
-        + "\nThese are drawn with rhwp's fallback fonts (the open fonts included where it lists them).",
-      substituted.some((f) => f.twin) && 'Official twins ship with Hancom Office and Korean Microsoft Office for Windows (C:\\Windows\\Fonts); fonts added to a --fonts folder are picked up on reload.',
-    ].filter(Boolean).join('\n'));
+  setStatus('latest: ' + new Date().toLocaleTimeString(), 'ok');
+  addLog(`${name}: ${keepPosition ? 'reloaded' : 'opened'}, ${opened.pages.length} pages`, { details: fontReport(opened) });
 }
 
 window.addEventListener('hashchange', () => { renderFileList(); renderDroppedList(); load(currentPath(), { keepPosition: false }); });
@@ -187,7 +223,7 @@ window.addEventListener('drop', async (e) => {
     dropped.set(id, { name: file.name, file, handle: h?.kind === 'file' ? h : null, lastModified: file.lastModified });
     last = id;
   }
-  if (!last) { setStatus('drop a .hwp or .hwpx file', 'bad'); return; }
+  if (!last) { addLog('dropped files are not .hwp / .hwpx', { kind: 'bad' }); return; }
   renderDroppedList();
   location.hash = '#/' + DROPPED + last;
 });
@@ -200,9 +236,11 @@ setInterval(async () => {
   if (!d?.handle) return;
   try {
     const file = await d.handle.getFile();
+    d.readable = true;
     if (file.lastModified !== d.lastModified) load(path, { keepPosition: true });
   } catch {
-    setStatus('dropped file is no longer readable', 'bad');
+    if (d.readable !== false) addLog(`${d.name}: no longer readable`, { kind: 'bad' });
+    d.readable = false;
   }
 }, 1000);
 
@@ -213,7 +251,10 @@ events.addEventListener('change', (e) => {
 events.addEventListener('files', (e) => {
   files = JSON.parse(e.data).files;
   renderFileList();
-  if (currentPath() && !files.includes(currentPath())) setStatus('file removed from disk', 'bad');
+  if (currentPath() && !currentPath().startsWith(DROPPED) && !files.includes(currentPath())) {
+    setStatus('removed', 'bad');
+    addLog(`${currentPath()}: removed from disk`, { kind: 'bad' });
+  }
 });
 // After a dropped connection (e.g. server restart) changes may have been missed.
 let connectedOnce = false;
@@ -221,13 +262,20 @@ events.addEventListener('open', () => {
   if (connectedOnce) { refreshFiles(); load(currentPath(), { keepPosition: true }); }
   connectedOnce = true;
 });
-events.addEventListener('error', () => setStatus('disconnected, retrying…', 'bad'));
+let disconnected = false;
+events.addEventListener('error', () => {
+  setStatus('disconnected', 'bad');
+  if (!disconnected) addLog('lost the connection to the server, retrying', { kind: 'bad' });
+  disconnected = true;
+});
+events.addEventListener('open', () => { if (disconnected) addLog('reconnected'); disconnected = false; });
 
 // --- open fallback fonts: the server downloads them at startup when some are missing ---
 events.addEventListener('open-fonts', async (e) => {
   const s = JSON.parse(e.data);
+  if (s.state === 'failed') addLog('open fallback fonts not downloaded', { kind: 'bad', details: [s.message] });
   if (s.state === 'installed') {
-    openFontsNote = `${s.installed} open fonts installed`;
+    addLog(`${s.downloaded} open fallback fonts downloaded to ${s.dir}`);
     worker.postMessage({ type: 'reset-fonts' });
     resetFontCatalog();
     load(currentPath(), { keepPosition: true });

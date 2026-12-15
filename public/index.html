@@ -36,10 +36,12 @@
           <option value="custom" hidden></option>
         </select>
         <button id="zoom-in" title="Zoom in (⌘+)">+</button>
-        <button id="memos-toggle" title="Show memos" aria-pressed="true" hidden>메모</button>      </span>
+        <button id="memos-toggle" title="Show memos" aria-pressed="true" hidden>메모</button>
+        <button id="log-toggle" title="Loads, font substitutions and errors" aria-pressed="false">로그</button>      </span>
       <span id="status"></span>
     </header>
     <div id="scroller"></div>
+    <section id="log-panel" hidden aria-label="로그"><ul id="log-list"></ul></section>
   </main>
   <script type="module" src="/app.js"></script>
 </body>

@@ -71,7 +71,9 @@ test('the server downloads missing open fonts at startup and the open document r
   await page.goto(server.url + '#/biz_plan.hwp');
   await page.waitForFunction(() => document.body.dataset.revision === '1');
   await page.waitForFunction(() => document.body.dataset.revision === '2', null, { timeout: 20000 });
-  assert.match(await page.locator('#status').textContent() ?? '', /1 open fonts installed/);
+  assert.match(await page.locator('#status').textContent() ?? '', /^latest: /);
+  await page.click('#log-toggle');
+  assert.match(await page.locator('#log-list').textContent() ?? '', /1 open fallback fonts downloaded/);
   const faces = await (await fetch(server.url + 'api/fonts')).json() as { families: string[]; open: boolean }[];
   assert.ok(faces.some((f) => f.open && f.families.includes('Gowun Dodum')));
   assert.equal((await fetch(server.url + 'api/fonts/0')).headers.get('content-type'), 'font/woff2');
