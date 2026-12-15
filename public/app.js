@@ -5,6 +5,7 @@ const $ = (id) => document.getElementById(id);
 let files = [];
 let seq = 0; // one per load; the worker's answers for older loads are dropped
 let revision = 0; // successful loads; tests wait on body[data-revision]
+let openFontsNote = ''; // shown once in the status after the open fonts arrive
 
 // --- rhwp in a worker ---
 const worker = new Worker('/render-worker.js', { type: 'module' });
@@ -155,7 +156,7 @@ async function load(path, { keepPosition }) {
       substituted.length && "Drawn with Hancom's own substitute (the original is a Hancom .HFT font or not installed):\n"
         + substituted.map((f) => `  ${f.source} → ${f.substitute}${f.twin ? `   (exact: add ${f.twin} to a --fonts folder)` : ''}`).join('\n'),
       missing.length && 'No font or substitute found: ' + missing.map((f) => f.source).join(', ')
-        + (openFontsButton.hidden ? "\nThese are drawn with rhwp's fallback fonts (the open fonts included where it lists them)." : '\n"Get open fonts" downloads freely licensed fallbacks for them.'),
+        + "\nThese are drawn with rhwp's fallback fonts (the open fonts included where it lists them).",
       substituted.some((f) => f.twin) && 'Official twins ship with Hancom Office and Korean Microsoft Office for Windows (C:\\Windows\\Fonts); fonts added to a --fonts folder are picked up on reload.',
     ].filter(Boolean).join('\n'));
 }
@@ -222,32 +223,11 @@ events.addEventListener('open', () => {
 });
 events.addEventListener('error', () => setStatus('disconnected, retrying…', 'bad'));
 
-// --- openly licensed fallback fonts (rhwp's set), installed on request ---
-const openFontsButton = $('open-fonts');
-let openFontsNote = '';
-async function refreshOpenFonts() {
-  const s = await (await fetch('/api/open-fonts')).json();
-  openFontsButton.hidden = !s.includedInSearch || (s.total !== null && s.installed >= s.total);
-  openFontsButton.disabled = s.installing;
-  openFontsButton.title = `Download rhwp's openly licensed Korean fonts (Nanum, Noto KR, Pretendard, Gowun, …; about 27 MB, OFL) to ${s.dir}.\n`
-    + 'They are used only where a document font has no installed match.';
-}
-openFontsButton.onclick = async () => {
-  openFontsButton.disabled = true;
-  const res = await fetch('/api/open-fonts/install', { method: 'POST' });
-  if (!res.ok) { openFontsButton.disabled = false; setStatus('font install refused: ' + await res.text(), 'bad'); }
-};
+// --- open fallback fonts: the server downloads them at startup when some are missing ---
 events.addEventListener('open-fonts', async (e) => {
   const s = JSON.parse(e.data);
-  if (s.state === 'installing') {
-    openFontsButton.disabled = true;
-    setStatus(`downloading open fonts ${s.done}/${s.total}…`);
-  } else if (s.state === 'failed') {
-    openFontsButton.disabled = false;
-    setStatus('font download failed: ' + s.message, 'bad');
-  } else if (s.state === 'installed') {
+  if (s.state === 'installed') {
     openFontsNote = `${s.installed} open fonts installed`;
-    await refreshOpenFonts();
     worker.postMessage({ type: 'reset-fonts' });
     resetFontCatalog();
     load(currentPath(), { keepPosition: true });
@@ -256,7 +236,6 @@ events.addEventListener('open-fonts', async (e) => {
 
 // Font folders may have changed since the server started; rescan before the first document asks for fonts.
 await fetch('/api/fonts?rescan');
-refreshOpenFonts();
 await refreshFiles();
 if (!currentPath() && files.length) location.hash = '#/' + encodeURI(files[0]);
 else load(currentPath(), { keepPosition: false });

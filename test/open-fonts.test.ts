@@ -50,28 +50,29 @@ test('installOpenFonts rejects a file whose checksum does not match', async (t) 
   assert.deepEqual(await readdir(dir), ['licenses']);
 });
 
-test('the Get open fonts button installs them and the document reloads with them', async (t) => {
+test('the server downloads missing open fonts at startup and the open document reloads with them', async (t) => {
   const [source, dir] = [await fakeSource(t), await tempDir(t)];
-  const server = await startServer({ root: FIXTURES, port: 0, host: '127.0.0.1', fontDirs: [dir], openFontsDir: dir, openFontsSource: source });
+  // A slow source, so the page is open before the download ends.
+  const slowSource = await new Promise<string>((resolve) => {
+    const proxy = createServer(async (req, res) => {
+      await new Promise((r) => setTimeout(r, 1500));
+      const upstream = await fetch(source + (req.url ?? '/').slice(1));
+      res.writeHead(upstream.status).end(Buffer.from(await upstream.arrayBuffer()));
+    });
+    proxy.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(proxy.address() as AddressInfo).port}/`));
+    t.after(() => proxy.close());
+  });
+  const server = await startServer({ root: FIXTURES, port: 0, host: '127.0.0.1', fontDirs: [dir], installOpenFonts: true, openFontsDir: dir, openFontsSource: slowSource });
   t.after(() => server.close());
-
-  // Another site cannot start an install.
-  const foreign = await fetch(server.url + 'api/open-fonts/install', { method: 'POST', headers: { Origin: 'https://example.com' } });
-  assert.equal(foreign.status, 403);
 
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage();
   await page.goto(server.url + '#/biz_plan.hwp');
   await page.waitForFunction(() => document.body.dataset.revision === '1');
-  const button = page.locator('#open-fonts');
-  await button.waitFor({ state: 'visible' });
-  await button.click();
-  await page.waitForFunction(() => document.body.dataset.revision === '2');
+  await page.waitForFunction(() => document.body.dataset.revision === '2', null, { timeout: 20000 });
   assert.match(await page.locator('#status').textContent() ?? '', /1 open fonts installed/);
-  assert.ok(await button.isHidden());
-  const faces = await (await fetch(server.url + 'api/fonts')).json() as { families: string[] }[];
-  assert.ok(faces.some((f) => f.families.includes('Gowun Dodum')));
-  const fontRes = await fetch(server.url + 'api/fonts/0');
-  assert.equal(fontRes.headers.get('content-type'), 'font/woff2');
+  const faces = await (await fetch(server.url + 'api/fonts')).json() as { families: string[]; open: boolean }[];
+  assert.ok(faces.some((f) => f.open && f.families.includes('Gowun Dodum')));
+  assert.equal((await fetch(server.url + 'api/fonts/0')).headers.get('content-type'), 'font/woff2');
 });

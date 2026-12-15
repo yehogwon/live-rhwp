@@ -16,7 +16,7 @@ export interface FontFaceEntry {
 }
 
 const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.ttc', '.woff2']);
-/** Where `live-rhwp --install-fonts` puts the openly licensed fallback fonts. */
+/** Where the server downloads rhwp's openly licensed fallback fonts at startup. */
 export const OPEN_FONTS_DIR = join(homedir(), '.local/share/live-rhwp/fonts');
 const HANCOM_APP = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF';
 const HANCOM_FONT_INFO = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/Fonts/fontinfo.dat';

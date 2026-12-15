@@ -92,6 +92,3 @@ main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 .memo-head { display: flex; justify-content: space-between; font-size: 9px; color: #666; margin-bottom: 2px; }
 .memo-head span:last-child { color: #9a9a9a; }
 #memos-toggle[aria-pressed="true"] { border-color: var(--accent-ink); color: var(--accent-ink); }
-
-#open-fonts { border-color: var(--accent-ink); color: var(--accent-ink); }
-#open-fonts:disabled { opacity: 0.5; cursor: progress; }

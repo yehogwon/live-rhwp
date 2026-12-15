@@ -41,7 +41,9 @@ export interface ServerOptions {
   fontDirs: string[];
   /** Directory holding rhwp.js and rhwp_bg.wasm (a wasm-pack --target web build). */
   rhwpDir?: string;
-  /** Where the viewer's "Get open fonts" button installs to, and the URL it downloads from. */
+  /** Download the open fallback fonts in the background at startup when some are missing. */
+  installOpenFonts?: boolean;
+  /** Where the open fonts are installed, and the URL they are downloaded from. */
   openFontsDir?: string;
   openFontsSource?: string;
 }
@@ -64,18 +66,7 @@ function send(res: ServerResponse, status: number, body: string | Uint8Array, ty
   res.end(body);
 }
 
-/**
- * A request the viewer page itself made: same origin, to a local host name. Keeps other web pages
- * (and DNS-rebinding tricks) from triggering downloads.
- */
-function fromViewer(req: import('node:http').IncomingMessage, host: string) {
-  const origin = req.headers.origin, hostHeader = req.headers.host;
-  if (!origin || !hostHeader || origin !== 'http://' + hostHeader) return false;
-  const name = hostHeader.replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
-  return ['127.0.0.1', 'localhost', '::1', host].includes(name);
-}
-
-export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAULT_RHWP_DIR, openFontsDir = OPEN_FONTS_DIR, openFontsSource = OPEN_FONTS_SOURCE }: ServerOptions): Promise<RunningServer> {
+export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAULT_RHWP_DIR, installOpenFonts: installAtStart = false, openFontsDir = OPEN_FONTS_DIR, openFontsSource = OPEN_FONTS_SOURCE }: ServerOptions): Promise<RunningServer> {
   const staticFiles: Record<string, string> = {
     ...STATIC_FILES,
     '/rhwp/rhwp.js': join(rhwpDir, 'rhwp.js'),
@@ -93,6 +84,7 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const c of clients) c.write(msg);
   };
+  // A failed download (e.g. offline) leaves the viewer as it was; the next start tries again.
   let installing: Promise<void> | null = null;
   const installFonts = () => {
     installing ??= installOpenFonts({
@@ -103,10 +95,16 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
       fonts = await scanFonts(fontDirs);
       fontScan = Date.now();
       broadcast('open-fonts', { state: 'installed', downloaded: downloaded.length, ...(await openFontsStatus(openFontsDir)) });
+      console.log(`live-rhwp: ${downloaded.length} open fonts downloaded to ${openFontsDir}`);
     }, (err) => {
+      console.error(`live-rhwp: open fonts not downloaded: ${err?.message ?? err}`);
       broadcast('open-fonts', { state: 'failed', message: String(err?.message ?? err) });
     }).finally(() => { installing = null; });
   };
+  if (installAtStart) {
+    const s = await openFontsStatus(openFontsDir);
+    if (s.total === null || s.installed < s.total) installFonts();
+  }
   const stopWatching = watchDocuments(root, {
     onChange: (path) => broadcast('change', { path }),
     onList: (files) => broadcast('files', { files }),
@@ -134,15 +132,6 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
         return send(res, 200, fontList(), 'application/json');
       }
       if (url.pathname === '/api/font-substitution') return send(res, 200, substitution, 'application/json');
-      if (url.pathname === '/api/open-fonts') {
-        return send(res, 200, JSON.stringify({ ...(await openFontsStatus(openFontsDir)), installing: installing !== null, includedInSearch: fontDirs.includes(openFontsDir) }), 'application/json');
-      }
-      if (url.pathname === '/api/open-fonts/install') {
-        if (req.method !== 'POST') return send(res, 405, 'POST only', 'text/plain');
-        if (!fromViewer(req, host)) return send(res, 403, 'only the viewer page may start an install', 'text/plain');
-        installFonts();
-        return send(res, 202, 'installing', 'text/plain');
-      }
       const fontMatch = /^\/api\/fonts\/(\d+)$/.exec(url.pathname);
       if (fontMatch) {
         const face = fonts[Number(fontMatch[1])];
