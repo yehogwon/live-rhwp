@@ -30,14 +30,29 @@ test('open document re-renders in place when its file changes on disk', async (t
   const pagesBefore = await page.locator('.page').count();
   assert.ok(pagesBefore > 1, 'fixture should have several pages so scrolling means something');
 
+  // Every id is unique in the document and every url(#id) / href="#id" resolves inside its own page.
+  const badRefs = await page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map((el) => el.id);
+    const dupes = ids.filter((id, i) => ids.indexOf(id) !== i);
+    const bad: string[] = [];
+    for (const pageEl of document.querySelectorAll('.page')) {
+      for (const m of pageEl.innerHTML.matchAll(/(?:url\(#|href="#)([^)"]+)/g)) {
+        if (!pageEl.querySelector('#' + CSS.escape(m[1]))) bad.push(m[1]);
+      }
+    }
+    return { dupes, bad };
+  });
+  assert.deepEqual(badRefs, { dupes: [], bad: [] });
+
   // A marker on window survives an in-place re-render but not a full page reload.
   await page.evaluate(() => { (window as any).__marker = 1; });
   await page.locator('#pages').evaluate((el) => { el.scrollTop = 500; });
 
+  // Wait on content, not on the revision count: macOS can deliver a late event for the initial copy.
+  const firstSvgIs = (svg: string, equal: boolean) => page.waitForFunction(
+    ([s, eq]) => (document.querySelector('.page svg')?.outerHTML === s) === eq, [svg, equal] as const, { timeout: 10_000 });
   await copyFile(join(FIXTURES, 'footnote-01.hwp'), join(root, 'doc.hwp'));
-  await page.waitForSelector('body[data-revision="2"]', { timeout: 10_000 });
-  const after = await page.locator('.page svg').first().evaluate((el) => el.outerHTML);
-  assert.notEqual(after, before);
+  await firstSvgIs(before, false);
   assert.equal(await page.evaluate(() => (window as any).__marker), 1);
   const { scrollTop, maxScroll } = await page.locator('#pages').evaluate((el) => ({
     scrollTop: el.scrollTop, maxScroll: el.scrollHeight - el.clientHeight,
@@ -47,7 +62,7 @@ test('open document re-renders in place when its file changes on disk', async (t
   // Editors often save by writing a temp file and renaming it over the original.
   await copyFile(join(FIXTURES, 'biz_plan.hwp'), join(root, '.doc.hwp.tmp'));
   await rename(join(root, '.doc.hwp.tmp'), join(root, 'doc.hwp'));
-  await page.waitForSelector('body[data-revision="3"]', { timeout: 10_000 });
+  await firstSvgIs(before, true);
   assert.equal(await page.locator('.page').count(), pagesBefore);
 
   // New files appear in the sidebar without a reload.
@@ -56,8 +71,9 @@ test('open document re-renders in place when its file changes on disk', async (t
   assert.deepEqual(await page.locator('#files a').allTextContents(), ['added.hwp', 'doc.hwp', 'sub/other.hwpx']);
 
   // Clicking a file in a subdirectory opens it.
+  const revision = Number(await page.evaluate(() => document.body.dataset.revision));
   await page.locator('#files a', { hasText: 'sub/other.hwpx' }).click();
-  await page.waitForSelector('body[data-revision="4"]');
+  await page.waitForFunction((r) => Number(document.body.dataset.revision) > r && location.hash === '#/sub/other.hwpx', revision);
   assert.ok(await page.locator('.page').count() >= 1);
 
   assert.deepEqual(pageErrors, []);

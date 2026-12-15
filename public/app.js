@@ -12,6 +12,14 @@ let doc = null;
 let loadSeq = 0; // a newer load makes an older in-flight one stale
 let revision = 0; // successful renders; tests wait on body[data-revision]
 
+/** Page SVGs reuse ids (clip paths); inlined together, url(#id) would hit another page's element. */
+function scopeSvgIds(svg, prefix) {
+  return svg
+    .replace(/\bid="([^"]+)"/g, `id="${prefix}$1"`)
+    .replace(/url\(#([^)]+)\)/g, `url(#${prefix}$1)`)
+    .replace(/href="#([^"]+)"/g, `href="#${prefix}$1"`);
+}
+
 const currentPath = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''));
 
 function setStatus(text, kind = '') {
@@ -64,7 +72,7 @@ async function load(path, { keepScroll }) {
     const div = document.createElement('div');
     div.className = 'page';
     div.dataset.page = String(i);
-    div.innerHTML = next.renderPageSvg(i);
+    div.innerHTML = scopeSvgIds(next.renderPageSvg(i), `p${i}-`);
     pages.push(div);
   }
   const scrollTop = pagesEl.scrollTop;
