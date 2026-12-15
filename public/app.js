@@ -20,6 +20,27 @@ function scopeSvgIds(svg, prefix) {
     .replace(/href="#([^"]+)"/g, `href="#${prefix}$1"`);
 }
 
+/**
+ * rhwp sizes each glyph to the document font's advance (textLength + spacingAndGlyphs). When that
+ * font is missing, a narrower fallback glyph gets stretched and looks bold; so only squeeze, never
+ * stretch: a glyph that fits drops the forced width and is centered in its slot.
+ */
+function unstretchGlyphs(root) {
+  const texts = [...root.querySelectorAll('text[lengthAdjust="spacingAndGlyphs"][textLength]')];
+  const wanted = texts.map((t) => {
+    const want = t.getAttribute('textLength');
+    t.removeAttribute('textLength');
+    return want;
+  });
+  const natural = texts.map((t) => t.getComputedTextLength()); // one layout for all reads
+  texts.forEach((t, i) => {
+    const slack = Number(wanted[i]) - natural[i];
+    const x = t.getAttribute('x');
+    if (slack < 0) t.setAttribute('textLength', wanted[i]);
+    else if (x !== null && !/[\s,]/.test(x.trim())) t.setAttribute('x', String(Number(x) + slack / 2));
+  });
+}
+
 const currentPath = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''));
 
 function setStatus(text, kind = '') {
@@ -78,6 +99,7 @@ async function load(path, { keepScroll }) {
   const scrollTop = pagesEl.scrollTop;
   const scrollLeft = pagesEl.scrollLeft;
   pagesEl.replaceChildren(...pages);
+  unstretchGlyphs(pagesEl);
   if (keepScroll) { pagesEl.scrollTop = scrollTop; pagesEl.scrollLeft = scrollLeft; }
   else pagesEl.scrollTop = 0;
   doc?.free();

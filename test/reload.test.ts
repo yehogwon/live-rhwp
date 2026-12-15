@@ -44,6 +44,25 @@ test('open document re-renders in place when its file changes on disk', async (t
   });
   assert.deepEqual(badRefs, { dupes: [], bad: [] });
 
+  // No glyph is drawn wider than its own font makes it (fallback fonts must not be stretched).
+  const stretched = await page.evaluate(() => {
+    const forced = [...document.querySelectorAll<SVGTextElement>('.page text[textLength]')];
+    return {
+      forced: forced.length,
+      stretched: forced.filter((t) => {
+        const want = Number(t.getAttribute('textLength'));
+        const tl = t.getAttribute('textLength')!;
+        t.removeAttribute('textLength');
+        const natural = t.getComputedTextLength();
+        t.setAttribute('textLength', tl);
+        return natural < want - 0.01;
+      }).length,
+      adjusted: document.querySelectorAll('.page text[lengthAdjust]:not([textLength])').length,
+    };
+  });
+  assert.equal(stretched.stretched, 0);
+  assert.ok(stretched.adjusted > 0, 'fixture should contain glyphs rhwp asked to stretch');
+
   // A marker on window survives an in-place re-render but not a full page reload.
   await page.evaluate(() => { (window as any).__marker = 1; });
   await page.locator('#pages').evaluate((el) => { el.scrollTop = 500; });
