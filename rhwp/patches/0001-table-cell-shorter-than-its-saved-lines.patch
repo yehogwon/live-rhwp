@@ -1,0 +1,22 @@
+Hancom grows a noAdjust nested-table row to its lines plus padding when the
+saved cell height is smaller than the cell's own stored lines; rhwp closed the
+row at the bare line height. Seen in a 연차보고서 HWPX: two 연구개발기간 rows
+with a saved height of 50 HU came out 3 px short each and shifted the rest of
+the page.
+
+diff --git a/src/renderer/float_placement.rs b/src/renderer/float_placement.rs
+index 0e17db91..d4b7ccc8 100644
+--- a/src/renderer/float_placement.rs
++++ b/src/renderer/float_placement.rs
+@@ -3233,6 +3233,11 @@ pub(crate) fn stored_hwpx_no_adjust_cell_content_end(
+             end = end.max(i64::from(seg.vertical_pos) + i64::from(seg.line_height));
+         }
+     }
++    // A saved cell shorter than its own stored lines is not the frame Hancom draws:
++    // Hancom grows that row to the lines plus the cell's padding.
++    if i64::from(cell.height) < end {
++        return None;
++    }
+     i32::try_from(end).ok().map(|hu| hwpunit_to_px(hu, dpi))
+ }
+ 

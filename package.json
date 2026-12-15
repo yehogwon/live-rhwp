@@ -14,7 +14,8 @@
     "start": "node src/cli.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/",
-    "compare": "node tools/compare.ts"
+    "compare": "node tools/compare.ts",
+    "build:rhwp": "scripts/build-rhwp.sh"
   },
   "dependencies": {
     "@rhwp/core": "0.9.2"

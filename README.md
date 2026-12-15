@@ -11,6 +11,8 @@ Zoom with the toolbar, ⌘/Ctrl +/−/0, or pinch / ⌘-scroll. Memos float besi
 
 **Fonts.** The document's fonts are served from `--fonts` folders, Hancom Office's bundle, `/Library/Fonts`, `~/Library/Fonts` and Microsoft Office's bundle, in that order, and repaired where Chrome misdraws them (e.g. Hancom's 한컴바탕 drawing 크 as ㅋ). Fonts that are only Hancom `.HFT` files or not installed are drawn with the substitute Hancom itself picks (its `fontinfo.dat` table, e.g. 한양신명조 → 함초롬바탕), listed in the status bar's tooltip.
 
+**Closer layout (optional).** `npm run build:rhwp` builds rhwp's `devel` branch at a pinned commit plus `rhwp/patches/` into `rhwp/pkg` (Rust toolchain, ~4 GB checkout, ~15 min the first time); the server then uses it instead of the npm release. The patches fix layout differences from Hancom found in real documents.
+
 **Compare with Hancom.** Print the document in Hancom Office (파일 → 인쇄 → PDF → PDF로 저장), then:
 
 ```bash

@@ -1,5 +1,6 @@
 import { createServer, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
@@ -7,8 +8,10 @@ import { isDocument, listDocuments, watchDocuments } from './watch.ts';
 import { FONT_REPAIR_VERSION, fontFileMtime, readFaceBytes, readHancomSubstitution, scanFonts, type FontFaceEntry } from './fonts.ts';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
-/** The @rhwp/core npm package; --rhwp points at another wasm-pack build instead. */
-export const DEFAULT_RHWP_DIR = dirname(fileURLToPath(import.meta.resolve('@rhwp/core')));
+const NPM_RHWP_DIR = dirname(fileURLToPath(import.meta.resolve('@rhwp/core')));
+const BUILT_RHWP_DIR = fileURLToPath(new URL('../rhwp/pkg/', import.meta.url));
+/** scripts/build-rhwp.sh output (patched devel) when present, else the @rhwp/core npm package. */
+export const DEFAULT_RHWP_DIR = existsSync(join(BUILT_RHWP_DIR, 'rhwp_bg.wasm')) ? BUILT_RHWP_DIR : NPM_RHWP_DIR;
 const KEEPALIVE_MS = 15_000;
 
 const CONTENT_TYPES: Record<string, string> = {
