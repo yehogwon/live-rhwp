@@ -1,6 +1,6 @@
 // Runs rhwp off the main thread: parse, font setup, layout and SVG rendering.
 import init, { HwpDocument } from '/rhwp/rhwp.js';
-import { applyFontEnvironment, failed, loadFonts, requestedNames, unavailableSourceFonts } from '/fonts.js';
+import { applyFontEnvironment, failed, loadFonts, requestedNames, resetFontCatalog, unavailableSourceFonts } from '/fonts.js';
 
 const ctx = new OffscreenCanvas(1, 1).getContext('2d');
 // rhwp measures text it has no built-in metrics for with the browser's fonts.
@@ -65,6 +65,7 @@ async function open(seq, source) {
 self.onmessage = async ({ data }) => {
   const { type, seq } = data;
   try {
+    if (type === 'reset-fonts') return resetFontCatalog();
     if (type === 'open') postMessage({ type: 'opened', seq, ...(await open(seq, data.bytes ? { bytes: data.bytes } : { path: data.path })) });
     else if (type === 'render') {
       if (seq !== docSeq) return postMessage({ type: 'stale', seq, page: data.page });

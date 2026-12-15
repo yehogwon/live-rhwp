@@ -11,6 +11,8 @@ Zoom with the toolbar, ⌘/Ctrl +/−/0, or pinch / ⌘-scroll. Memos float besi
 
 **Fonts.** The document's fonts are served from `--fonts` folders, Hancom Office's bundle, `/Library/Fonts`, `~/Library/Fonts` and Microsoft Office's bundle, in that order, and repaired where Chrome misdraws them (e.g. Hancom's 한컴바탕 drawing 크 as ㅋ). Hancom's `.HFT` fonts can't be loaded by a browser. They're drawn with the font Hancom's own `fontinfo.dat` pairs them with: first their official TrueType/OpenType twin (한양신명조 → HY신명조, 한양중고딕 → HY중고딕, …), else Hancom's substitute (함초롬바탕, …). The status bar's tooltip lists each one and the twin to add for exact shapes; twins ship with Hancom Office and Korean Microsoft Office for Windows (`C:\Windows\Fonts`). Copy them into a `--fonts` folder; it's re-scanned on reload.
 
+**Open fallback fonts.** `npm run fonts:install` (or the viewer's **Get open fonts** button) downloads rhwp's freely licensed Korean fonts (Nanum, Noto KR, Pretendard, Gowun, …, 30 MB, OFL) with their licences to `~/.local/share/live-rhwp/fonts`, checked against rhwp's checksums. They're searched last and fill in only where no installed font matches, which helps most on machines without Hancom or Microsoft Office.
+
 **Closer layout (optional).** `npm run build:rhwp` builds rhwp's `devel` branch at a pinned commit plus `rhwp/patches/` into `rhwp/pkg` (Rust toolchain, ~4 GB checkout, ~15 min the first time); the server then uses it instead of the npm release. The patches fix layout differences from Hancom found in real documents.
 
 **Compare with Hancom.** Print the document in Hancom Office (파일 → 인쇄 → PDF → PDF로 저장), then:
@@ -25,4 +27,4 @@ Prints ink F1 per page and writes diff images (red: only Hancom, blue: only view
 
 **Commits** follow [Conventional Commits](https://www.conventionalcommits.org): `type(scope): summary`, types `feat fix docs test refactor perf chore`, scopes `server viewer fonts tools`.
 
-Fixtures in `test/fixtures/` are from rhwp's `samples/` (MIT).
+Fixtures in `test/fixtures/` are from rhwp's `samples/` (MIT), except `gowun-dodum-subset.woff2`, a few glyphs of Gowun Dodum (OFL, licence alongside).

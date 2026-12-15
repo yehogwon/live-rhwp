@@ -3,9 +3,11 @@ import { parseArgs } from 'node:util';
 import { existsSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_RHWP_DIR, startServer } from './server.ts';
-import { defaultFontDirs } from './fonts.ts';
+import { OPEN_FONTS_DIR, defaultFontDirs } from './fonts.ts';
+import { OPEN_FONTS_SOURCE, installOpenFonts } from './open-fonts.ts';
 
-const USAGE = 'usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1] [--fonts <dir>]... [--rhwp <wasm-pack pkg dir>]';
+const USAGE = `usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1] [--fonts <dir>]... [--rhwp <wasm-pack pkg dir>]
+       live-rhwp --install-fonts    download rhwp's openly licensed fallback fonts to ${OPEN_FONTS_DIR}`;
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -15,9 +17,18 @@ const { values, positionals } = parseArgs({
     fonts: { type: 'string', multiple: true, default: [] },
     rhwp: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
+    'install-fonts': { type: 'boolean' },
   },
 });
 if (values.help) { console.log(USAGE); process.exit(0); }
+if (values['install-fonts']) {
+  console.log(`live-rhwp: downloading from ${OPEN_FONTS_SOURCE}`);
+  const { downloaded, kept } = await installOpenFonts({
+    onProgress: ({ done, total, file }) => { if (file) process.stdout.write(`  [${done + 1}/${total}] ${file}\n`); },
+  });
+  console.log(`live-rhwp: ${downloaded.length} fonts downloaded, ${kept.length} already up to date, in ${OPEN_FONTS_DIR}`);
+  process.exit(0);
+}
 if (positionals.length > 1) { console.error(USAGE); process.exit(2); }
 
 const root = resolve(positionals[0] ?? '.');

@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/",
     "compare": "node tools/compare.ts",
-    "build:rhwp": "scripts/build-rhwp.sh"
+    "build:rhwp": "scripts/build-rhwp.sh",
+    "fonts:install": "node src/cli.ts --install-fonts"
   },
   "dependencies": {
     "@rhwp/core": "0.9.2"

@@ -1,5 +1,5 @@
 import { Viewer } from '/viewer.js';
-import { loadFonts } from '/fonts.js';
+import { loadFonts, registerOpenFallbacks, resetFontCatalog } from '/fonts.js';
 
 const $ = (id) => document.getElementById(id);
 let files = [];
@@ -127,6 +127,7 @@ async function load(path, { keepPosition }) {
     const source = await readSource(path);
     opened = await call(`open:${mySeq}`, { type: 'open', seq: mySeq, ...source }, source.bytes ? [source.bytes] : []);
     await loadFonts(opened.fontNames, opened.unavailableFonts); // the same faces for display that the worker measured with
+    await registerOpenFallbacks();
   } catch (err) {
     if (mySeq === seq) setStatus('failed: ' + err.message, 'bad');
     return;
@@ -136,10 +137,13 @@ async function load(path, { keepPosition }) {
   $('memos-toggle').hidden = opened.memos.length === 0;
   revision++;
   document.body.dataset.revision = String(revision);
+  const installNote = openFontsNote;
+  openFontsNote = '';
   const twins = opened.unavailableFonts.filter((f) => f.twinUsed);
   const substituted = opened.unavailableFonts.filter((f) => f.substitute && !f.twinUsed);
   const missing = opened.unavailableFonts.filter((f) => !f.substitute);
   const notes = [
+    installNote,
     substituted.length && `${substituted.length} fonts substituted`,
     missing.length && `${missing.length} fonts missing`,
   ].filter(Boolean);
@@ -150,7 +154,8 @@ async function load(path, { keepPosition }) {
       twins.length && 'Hancom .HFT fonts drawn with their official TrueType twin:\n' + twins.map((f) => `  ${f.source} → ${f.twin}`).join('\n'),
       substituted.length && "Drawn with Hancom's own substitute (the original is a Hancom .HFT font or not installed):\n"
         + substituted.map((f) => `  ${f.source} → ${f.substitute}${f.twin ? `   (exact: add ${f.twin} to a --fonts folder)` : ''}`).join('\n'),
-      missing.length && 'No font or substitute found: ' + missing.map((f) => f.source).join(', '),
+      missing.length && 'No font or substitute found: ' + missing.map((f) => f.source).join(', ')
+        + (openFontsButton.hidden ? "\nThese are drawn with rhwp's fallback fonts (the open fonts included where it lists them)." : '\n"Get open fonts" downloads freely licensed fallbacks for them.'),
       substituted.some((f) => f.twin) && 'Official twins ship with Hancom Office and Korean Microsoft Office for Windows (C:\\Windows\\Fonts); fonts added to a --fonts folder are picked up on reload.',
     ].filter(Boolean).join('\n'));
 }
@@ -217,6 +222,41 @@ events.addEventListener('open', () => {
 });
 events.addEventListener('error', () => setStatus('disconnected, retrying…', 'bad'));
 
+// --- openly licensed fallback fonts (rhwp's set), installed on request ---
+const openFontsButton = $('open-fonts');
+let openFontsNote = '';
+async function refreshOpenFonts() {
+  const s = await (await fetch('/api/open-fonts')).json();
+  openFontsButton.hidden = !s.includedInSearch || (s.total !== null && s.installed >= s.total);
+  openFontsButton.disabled = s.installing;
+  openFontsButton.title = `Download rhwp's openly licensed Korean fonts (Nanum, Noto KR, Pretendard, Gowun, …; about 27 MB, OFL) to ${s.dir}.\n`
+    + 'They are used only where a document font has no installed match.';
+}
+openFontsButton.onclick = async () => {
+  openFontsButton.disabled = true;
+  const res = await fetch('/api/open-fonts/install', { method: 'POST' });
+  if (!res.ok) { openFontsButton.disabled = false; setStatus('font install refused: ' + await res.text(), 'bad'); }
+};
+events.addEventListener('open-fonts', async (e) => {
+  const s = JSON.parse(e.data);
+  if (s.state === 'installing') {
+    openFontsButton.disabled = true;
+    setStatus(`downloading open fonts ${s.done}/${s.total}…`);
+  } else if (s.state === 'failed') {
+    openFontsButton.disabled = false;
+    setStatus('font download failed: ' + s.message, 'bad');
+  } else if (s.state === 'installed') {
+    openFontsNote = `${s.installed} open fonts installed`;
+    await refreshOpenFonts();
+    worker.postMessage({ type: 'reset-fonts' });
+    resetFontCatalog();
+    load(currentPath(), { keepPosition: true });
+  }
+});
+
+// Font folders may have changed since the server started; rescan before the first document asks for fonts.
+await fetch('/api/fonts?rescan');
+refreshOpenFonts();
 await refreshFiles();
 if (!currentPath() && files.length) location.hash = '#/' + encodeURI(files[0]);
 else load(currentPath(), { keepPosition: false });

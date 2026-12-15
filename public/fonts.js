@@ -7,10 +7,16 @@ const registered = new Set(); // "name|faceId" already added to document.fonts
 /** Faces the browser refused to load; the document falls back to other fonts for them. */
 export const failed = [];
 
+/** Forgets the catalog after the server rescanned its font folders: face ids are catalog positions. */
+export function resetFontCatalog() {
+  catalog = null;
+  faceBytes.clear();
+  registered.clear();
+}
+
 async function loadCatalog() {
   if (catalog) return catalog;
-  // The window asks for a rescan once per page load; the worker reuses that catalog.
-  const faces = await (await fetch(globalThis.document ? '/api/fonts?rescan' : '/api/fonts')).json();
+  const faces = await (await fetch('/api/fonts')).json();
   catalog = new Map();
   for (const face of faces) {
     for (const name of face.families) {
@@ -120,6 +126,26 @@ export async function loadFonts(names, substitutes = []) {
     added = true;
   }));
   return added;
+}
+
+/**
+ * Makes the downloaded open fonts available to the page under their own names, for the fallback
+ * fonts rhwp lists after each document font (Nanum Myeongjo, Noto Sans KR, Pretendard, …). The
+ * browser fetches a face only when a glyph on screen falls through to it. A family another font
+ * folder also has is left to that copy.
+ */
+export async function registerOpenFallbacks() {
+  const cat = await loadCatalog();
+  for (const [key, faces] of cat) {
+    if (faces.some((f) => !f.open)) continue;
+    for (const face of faces) {
+      const name = face.families.find((n) => n.toLowerCase() === key);
+      const id = name + '|' + face.id;
+      if (registered.has(id)) continue;
+      registered.add(id);
+      document.fonts.add(new FontFace(name, `url(/api/fonts/${face.id}?v=${face.version})`, { weight: String(face.weight), style: face.italic ? 'italic' : 'normal' }));
+    }
+  }
 }
 
 /** Tells rhwp which real font program stands behind each requested name, so layout and paint agree with it. */

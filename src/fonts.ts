@@ -1,4 +1,5 @@
 import { open, readdir, stat, readFile } from 'node:fs/promises';
+import { brotliDecompressSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { join, extname } from 'node:path';
 
@@ -10,9 +11,13 @@ export interface FontFaceEntry {
   families: string[]; // every family / full / PostScript name the face declares, in any language
   weight: number;
   italic: boolean;
+  /** WOFF2 files are served as they are; the repairs below apply to plain SFNT only. */
+  woff2: boolean;
 }
 
-const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.ttc']);
+const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.ttc', '.woff2']);
+/** Where `live-rhwp --install-fonts` puts the openly licensed fallback fonts. */
+export const OPEN_FONTS_DIR = join(homedir(), '.local/share/live-rhwp/fonts');
 const HANCOM_APP = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF';
 const HANCOM_FONT_INFO = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/Fonts/fontinfo.dat';
 
@@ -58,7 +63,7 @@ const OFFICE_APPS = ['Word', 'Excel', 'PowerPoint', 'Outlook', 'OneNote']
 
 /** Search order; the first file that declares a family wins. Hancom's own fonts come first since they are what Hancom draws with. */
 export function defaultFontDirs(extra: string[] = []): string[] {
-  return [...extra, HANCOM_APP, '/Library/Fonts', join(homedir(), 'Library/Fonts'), ...OFFICE_APPS];
+  return [...extra, HANCOM_APP, '/Library/Fonts', join(homedir(), 'Library/Fonts'), ...OFFICE_APPS, OPEN_FONTS_DIR];
 }
 
 async function readAt(fh: import('node:fs/promises').FileHandle, pos: number, len: number): Promise<Buffer> {
@@ -87,10 +92,18 @@ async function readFace(fh: import('node:fs/promises').FileHandle, offset: numbe
   for (let i = 0; i < numTables; i++) {
     tables.set(dir.toString('latin1', i * 16, i * 16 + 4), { offset: dir.readUInt32BE(i * 16 + 8), length: dir.readUInt32BE(i * 16 + 12) });
   }
+  const name = tables.get('name'), os2 = tables.get('OS/2');
+  return faceInfo(
+    name ? await readAt(fh, name.offset, name.length) : null,
+    os2 && os2.length >= 64 ? await readAt(fh, os2.offset, 64) : null,
+  );
+}
+
+/** Family names, weight and italic from a face's name and OS/2 tables. */
+function faceInfo(nameTable: Buffer | null, os2: Buffer | null) {
   const names = new Set<string>();
-  const nameTable = tables.get('name');
   if (nameTable) {
-    const t = await readAt(fh, nameTable.offset, nameTable.length);
+    const t = nameTable;
     const count = t.readUInt16BE(2), strings = t.readUInt16BE(4);
     for (let i = 0; i < count; i++) {
       const r = 6 + i * 12;
@@ -101,13 +114,53 @@ async function readFace(fh: import('node:fs/promises').FileHandle, offset: numbe
     }
   }
   let weight = 400, italic = false;
-  const os2 = tables.get('OS/2');
   if (os2 && os2.length >= 64) {
-    const t = await readAt(fh, os2.offset, 64);
-    weight = t.readUInt16BE(4) || 400;
-    italic = (t.readUInt16BE(62) & 1) === 1;
+    weight = os2.readUInt16BE(4) || 400;
+    italic = (os2.readUInt16BE(62) & 1) === 1;
   }
   return { families: [...names], weight, italic };
+}
+
+// WOFF2 known-table tags, by index (WOFF2 spec, table 2).
+const WOFF2_TAGS = ['cmap', 'head', 'hhea', 'hmtx', 'maxp', 'name', 'OS/2', 'post', 'cvt ', 'fpgm', 'glyf', 'loca', 'prep', 'CFF ',
+  'VORG', 'EBDT', 'EBLC', 'gasp', 'hdmx', 'kern', 'LTSH', 'PCLT', 'VDMX', 'vhea', 'vmtx', 'BASE', 'GDEF', 'GPOS', 'GSUB', 'EBSC',
+  'JSTF', 'MATH', 'CBDT', 'CBLC', 'COLR', 'CPAL', 'SVG ', 'sbix', 'acnt', 'avar', 'bdat', 'bloc', 'bsln', 'cvar', 'fdsc', 'feat',
+  'fmtx', 'fvar', 'gvar', 'hsty', 'just', 'lcar', 'mort', 'morx', 'opbd', 'prop', 'trak', 'Zapf', 'Silf', 'Glat', 'Gloc', 'Feat', 'Sill'];
+
+/** Face info of a single-font WOFF2 file: its tables sit unpadded in one Brotli stream after the directory. */
+function readWoff2Face(file: Buffer) {
+  if (file.toString('latin1', 4, 8) === 'ttcf') return null; // WOFF2 collections are not used here
+  const numTables = file.readUInt16BE(12);
+  const compressedLength = file.readUInt32BE(20);
+  let p = 48;
+  const base128 = () => {
+    let value = 0;
+    for (let i = 0; i < 5; i++) {
+      const byte = file[p++];
+      value = value * 128 + (byte & 0x7f);
+      if (!(byte & 0x80)) return value;
+    }
+    throw new Error('bad UIntBase128');
+  };
+  const tables = new Map<string, { offset: number; length: number }>();
+  let offset = 0;
+  for (let i = 0; i < numTables; i++) {
+    const flags = file[p++];
+    const tag = (flags & 0x3f) === 0x3f ? file.toString('latin1', p, (p += 4)) : WOFF2_TAGS[flags & 0x3f];
+    const version = flags >> 6;
+    let length = base128();
+    const transformed = tag === 'glyf' || tag === 'loca' ? version === 0 : version !== 0;
+    if (transformed) length = base128();
+    tables.set(tag, { offset, length });
+    offset += length;
+  }
+  const data = brotliDecompressSync(file.subarray(p, p + compressedLength));
+  const slice = (tag: string, max?: number) => {
+    const t = tables.get(tag);
+    return t ? data.subarray(t.offset, t.offset + Math.min(t.length, max ?? t.length)) : null;
+  };
+  const os2 = slice('OS/2', 64);
+  return faceInfo(slice('name'), os2 && os2.length >= 64 ? os2 : null);
 }
 
 async function* walk(dir: string): AsyncGenerator<string> {
@@ -125,6 +178,15 @@ export async function scanFonts(dirs: string[]): Promise<FontFaceEntry[]> {
   const faces: FontFaceEntry[] = [];
   for (const dir of dirs) {
     for await (const file of walk(dir)) {
+      if (extname(file).toLowerCase() === '.woff2') {
+        try {
+          const face = readWoff2Face(await readFile(file));
+          if (face?.families.length) faces.push({ id: String(faces.length), file, index: 0, woff2: true, ...face });
+        } catch {
+          // not a usable font
+        }
+        continue;
+      }
       let fh;
       try {
         fh = await open(file, 'r');
@@ -136,7 +198,7 @@ export async function scanFonts(dirs: string[]): Promise<FontFaceEntry[]> {
         }
         for (const [index, offset] of offsets.entries()) {
           const face = await readFace(fh, offset);
-          if (face.families.length) faces.push({ id: String(faces.length), file, index, ...face });
+          if (face.families.length) faces.push({ id: String(faces.length), file, index, woff2: false, ...face });
         }
       } catch {
         // not a usable font
@@ -157,6 +219,7 @@ const DROPPED_TABLES = new Set(['EBDT', 'EBLC', 'EBSC']);
 /** A face as a standalone SFNT without bitmap tables; browsers only read the first face of a collection. */
 export async function readFaceBytes(face: FontFaceEntry): Promise<Buffer> {
   const buf = await readFile(face.file);
+  if (face.woff2) return buf;
   const offset = buf.toString('latin1', 0, 4) === 'ttcf' ? buf.readUInt32BE(12 + face.index * 4) : 0;
   const records = Array.from({ length: buf.readUInt16BE(offset + 4) }, (_, i) => {
     const r = offset + 12 + i * 16;
