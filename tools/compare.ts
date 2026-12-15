@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Scores the viewer against a reference PDF printed by Hancom, page by page.
-// usage: node tools/compare.ts <doc.hwp|hwpx> <reference.pdf> [--out dir] [--pages 1-5,9] [--dpi 144] [--no-fonts]
+// usage: node tools/compare.ts <doc.hwp|hwpx> <reference.pdf> [--out dir] [--pages 1-5,9] [--dpi 144] [--no-fonts] [--rhwp pkg-dir]
 import { parseArgs } from 'node:util';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
@@ -17,10 +17,11 @@ const { values, positionals } = parseArgs({
     dpi: { type: 'string', default: '144' },
     'no-fonts': { type: 'boolean', default: false },
     gs: { type: 'string', default: 'gs' },
+    rhwp: { type: 'string' },
   },
 });
 if (positionals.length !== 2) {
-  console.error('usage: node tools/compare.ts <doc.hwp|hwpx> <reference.pdf> [--out dir] [--pages 1-5,9] [--dpi 144] [--no-fonts]');
+  console.error('usage: node tools/compare.ts <doc.hwp|hwpx> <reference.pdf> [--out dir] [--pages 1-5,9] [--dpi 144] [--no-fonts] [--rhwp pkg-dir]');
   process.exit(2);
 }
 const [docPath, pdfPath] = positionals.map((p) => resolve(p));
@@ -42,7 +43,7 @@ execFileSync(values.gs, ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=png16m', `-r${d
   `-sOutputFile=${join(out, 'ref', 'p%03d.png')}`, pdfPath]);
 const refCount = (await readdir(join(out, 'ref'))).filter((f) => f.endsWith('.png')).length;
 
-const server = await startServer({ root: dirname(docPath), port: 0, host: '127.0.0.1', fontDirs: values['no-fonts'] ? [] : defaultFontDirs() });
+const server = await startServer({ root: dirname(docPath), port: 0, host: '127.0.0.1', fontDirs: values['no-fonts'] ? [] : defaultFontDirs(), rhwpDir: values.rhwp ? resolve(values.rhwp) : undefined });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
@@ -52,7 +53,8 @@ try {
   const zoom = dpi / 96;
   // The whole page must fit in the window, or the screenshot is cut off.
   await page.setViewportSize({ width: Math.ceil(Math.max(...sizes.map((s: number[]) => s[0])) * zoom) + 400, height: Math.ceil(Math.max(...sizes.map((s: number[]) => s[1])) * zoom) + 200 });
-  await page.evaluate((z) => (window as any).viewer.zoomTo(z), zoom);
+  // Hancom's printed reference has no memo pane.
+  await page.evaluate((z) => { const v = (window as any).viewer; v.setShowMemos(false); v.zoomTo(z); }, zoom);
   const viewCount = sizes.length;
   if (viewCount !== refCount) console.log(`page count differs: viewer ${viewCount}, reference ${refCount}`);
   const scores: { page: number; f1: number; precision: number; recall: number }[] = [];

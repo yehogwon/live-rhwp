@@ -7,7 +7,8 @@ import { isDocument, listDocuments, watchDocuments } from './watch.ts';
 import { readFaceBytes, scanFonts, type FontFaceEntry } from './fonts.ts';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
-const RHWP_DIR = dirname(fileURLToPath(import.meta.resolve('@rhwp/core')));
+/** The @rhwp/core npm package; --rhwp points at another wasm-pack build instead. */
+export const DEFAULT_RHWP_DIR = dirname(fileURLToPath(import.meta.resolve('@rhwp/core')));
 const KEEPALIVE_MS = 15_000;
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -25,8 +26,6 @@ const STATIC_FILES: Record<string, string> = {
   '/viewer.js': join(PUBLIC_DIR, 'viewer.js'),
   '/render-worker.js': join(PUBLIC_DIR, 'render-worker.js'),
   '/style.css': join(PUBLIC_DIR, 'style.css'),
-  '/rhwp/rhwp.js': join(RHWP_DIR, 'rhwp.js'),
-  '/rhwp/rhwp_bg.wasm': join(RHWP_DIR, 'rhwp_bg.wasm'),
 };
 
 export interface ServerOptions {
@@ -35,6 +34,8 @@ export interface ServerOptions {
   host: string;
   /** Font directories searched in order; the document's fonts are served from these. */
   fontDirs: string[];
+  /** Directory holding rhwp.js and rhwp_bg.wasm (a wasm-pack --target web build). */
+  rhwpDir?: string;
 }
 
 export interface RunningServer {
@@ -55,7 +56,12 @@ function send(res: ServerResponse, status: number, body: string | Uint8Array, ty
   res.end(body);
 }
 
-export async function startServer({ root, port, host, fontDirs }: ServerOptions): Promise<RunningServer> {
+export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAULT_RHWP_DIR }: ServerOptions): Promise<RunningServer> {
+  const staticFiles: Record<string, string> = {
+    ...STATIC_FILES,
+    '/rhwp/rhwp.js': join(rhwpDir, 'rhwp.js'),
+    '/rhwp/rhwp_bg.wasm': join(rhwpDir, 'rhwp_bg.wasm'),
+  };
   const fonts: FontFaceEntry[] = await scanFonts(fontDirs);
   const fontList = JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic })));
   const clients = new Set<ServerResponse>();
@@ -96,7 +102,7 @@ export async function startServer({ root, port, host, fontDirs }: ServerOptions)
         if (!full) return send(res, 400, 'bad path', 'text/plain');
         return send(res, 200, await readFile(full), 'application/octet-stream');
       }
-      const staticFile = STATIC_FILES[url.pathname];
+      const staticFile = staticFiles[url.pathname];
       if (staticFile) return send(res, 200, await readFile(staticFile), CONTENT_TYPES[extname(staticFile)]);
       send(res, 404, 'not found', 'text/plain');
     } catch (err) {

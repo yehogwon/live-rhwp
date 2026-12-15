@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { startServer } from './server.ts';
+import { existsSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { DEFAULT_RHWP_DIR, startServer } from './server.ts';
 import { defaultFontDirs } from './fonts.ts';
 
-const USAGE = 'usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1] [--fonts <dir>]...';
+const USAGE = 'usage: live-rhwp [dir] [--port 7800] [--host 127.0.0.1] [--fonts <dir>]... [--rhwp <wasm-pack pkg dir>]';
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -13,6 +13,7 @@ const { values, positionals } = parseArgs({
     port: { type: 'string', default: '7800' },
     host: { type: 'string', default: '127.0.0.1' },
     fonts: { type: 'string', multiple: true, default: [] },
+    rhwp: { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -37,6 +38,12 @@ for (const d of extraFontDirs) {
     process.exit(2);
   }
 }
-const server = await startServer({ root, port, host: values.host, fontDirs: defaultFontDirs(extraFontDirs) });
+const rhwpDir = values.rhwp ? resolve(values.rhwp) : DEFAULT_RHWP_DIR;
+if (!['rhwp.js', 'rhwp_bg.wasm'].every((f) => existsSync(join(rhwpDir, f)))) {
+  console.error(`live-rhwp: no rhwp.js / rhwp_bg.wasm in ${rhwpDir}`);
+  process.exit(2);
+}
+const server = await startServer({ root, port, host: values.host, fontDirs: defaultFontDirs(extraFontDirs), rhwpDir });
 console.log(`live-rhwp: watching ${root}`);
+console.log(`live-rhwp: rhwp from ${rhwpDir}`);
 console.log(`live-rhwp: open ${server.url}`);
