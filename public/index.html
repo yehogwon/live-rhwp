@@ -14,9 +14,27 @@
   <main>
     <header id="bar">
       <span id="current">no file open</span>
+      <span id="controls">
+        <span id="pager"><input id="page-input" type="text" inputmode="numeric" aria-label="page"> / <span id="page-count">0</span></span>
+        <button id="zoom-out" title="Zoom out (⌘−)">−</button>
+        <select id="zoom-select" aria-label="zoom">
+          <option value="fit-width">Fit width</option>
+          <option value="fit-page">Fit page</option>
+          <option value="0.5">50%</option>
+          <option value="0.75">75%</option>
+          <option value="1">100%</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+          <option value="3">300%</option>
+          <option value="4">400%</option>
+          <option value="custom" hidden></option>
+        </select>
+        <button id="zoom-in" title="Zoom in (⌘+)">+</button>
+      </span>
       <span id="status"></span>
     </header>
-    <div id="pages"></div>
+    <div id="scroller"></div>
   </main>
   <script type="module" src="/app.js"></script>
 </body>

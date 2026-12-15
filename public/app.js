@@ -1,51 +1,57 @@
-import init, { HwpDocument } from '/rhwp/rhwp.js';
-
-const ctx = document.createElement('canvas').getContext('2d');
-// rhwp lays out text with the browser's font metrics.
-globalThis.measureTextWidth = (font, text) => { ctx.font = font; return ctx.measureText(text).width; };
-await init({ module_or_path: '/rhwp/rhwp_bg.wasm' });
+import { Viewer } from '/viewer.js';
+import { loadFonts } from '/fonts.js';
 
 const $ = (id) => document.getElementById(id);
-const pagesEl = $('pages');
 let files = [];
-let doc = null;
-let loadSeq = 0; // a newer load makes an older in-flight one stale
-let revision = 0; // successful renders; tests wait on body[data-revision]
+let seq = 0; // one per load; the worker's answers for older loads are dropped
+let revision = 0; // successful loads; tests wait on body[data-revision]
 
-/** Page SVGs reuse ids (clip paths); inlined together, url(#id) would hit another page's element. */
-function scopeSvgIds(svg, prefix) {
-  return svg
-    .replace(/\bid="([^"]+)"/g, `id="${prefix}$1"`)
-    .replace(/url\(#([^)]+)\)/g, `url(#${prefix}$1)`)
-    .replace(/href="#([^"]+)"/g, `href="#${prefix}$1"`);
+// --- rhwp in a worker ---
+const worker = new Worker('/render-worker.js', { type: 'module' });
+const pending = new Map();
+worker.onmessage = ({ data }) => {
+  const key = data.type === 'opened' || (data.type === 'error' && data.page === undefined) ? `open:${data.seq}` : `page:${data.seq}:${data.page}`;
+  const p = pending.get(key);
+  if (!p) return;
+  pending.delete(key);
+  if (data.type === 'error' || data.type === 'stale') p.reject(new Error(data.message ?? 'stale'));
+  else p.resolve(data);
+};
+function call(key, message) {
+  return new Promise((resolve, reject) => { pending.set(key, { resolve, reject }); worker.postMessage(message); });
 }
 
-/**
- * rhwp sizes each glyph to the document font's advance (textLength + spacingAndGlyphs). When that
- * font is missing, a narrower fallback glyph gets stretched and looks bold; so only squeeze, never
- * stretch: a glyph that fits drops the forced width and is centered in its slot.
- */
-function unstretchGlyphs(root) {
-  const texts = [...root.querySelectorAll('text[lengthAdjust="spacingAndGlyphs"][textLength]')];
-  const wanted = texts.map((t) => {
-    const want = t.getAttribute('textLength');
-    t.removeAttribute('textLength');
-    return want;
-  });
-  const natural = texts.map((t) => t.getComputedTextLength()); // one layout for all reads
-  texts.forEach((t, i) => {
-    const slack = Number(wanted[i]) - natural[i];
-    const x = t.getAttribute('x');
-    if (slack < 0) t.setAttribute('textLength', wanted[i]);
-    else if (x !== null && !/[\s,]/.test(x.trim())) t.setAttribute('x', String(Number(x) + slack / 2));
-  });
-}
+const viewer = new Viewer($('scroller'), {
+  renderPage: (page) => call(`page:${seq}:${page}`, { type: 'render', seq, page }).then((r) => r.svg),
+  onPageChange: (page, count) => {
+    if (document.activeElement !== $('page-input')) $('page-input').value = count ? String(page + 1) : '';
+    $('page-count').textContent = String(count);
+  },
+  onZoomChange: (zoom, fit) => {
+    const select = $('zoom-select');
+    const exact = [...select.options].find((o) => Number(o.value) === Math.round(zoom * 100) / 100);
+    if (fit) select.value = 'fit-' + fit;
+    else if (exact) select.value = exact.value;
+    else { select.options.namedItem?.('custom'); const c = select.querySelector('[value="custom"]'); c.textContent = Math.round(zoom * 100) + '%'; select.value = 'custom'; }
+  },
+});
+window.viewer = viewer; // for tests and the comparison tool
 
+$('zoom-in').onclick = () => viewer.zoomStep(1);
+$('zoom-out').onclick = () => viewer.zoomStep(-1);
+$('zoom-select').onchange = (e) => {
+  const v = e.target.value;
+  if (v.startsWith('fit-')) viewer.setFit(v.slice(4)); else if (v !== 'custom') viewer.zoomTo(Number(v));
+};
+$('page-input').onchange = (e) => { viewer.goToPage(Number(e.target.value) - 1); e.target.blur(); };
+
+// --- files ---
 const currentPath = () => decodeURIComponent(location.hash.replace(/^#\/?/, ''));
 
-function setStatus(text, kind = '') {
+function setStatus(text, kind = '', title = '') {
   $('status').textContent = text;
   $('status').className = kind;
+  $('status').title = title;
 }
 
 function renderFileList() {
@@ -70,50 +76,36 @@ async function refreshFiles() {
   renderFileList();
 }
 
-/** Loads path and swaps in its pages; on failure the previous render stays on screen. */
-async function load(path, { keepScroll }) {
-  const seq = ++loadSeq;
+/** Opens path; on failure (e.g. a save caught mid-write) the previous pages stay on screen. */
+async function load(path, { keepPosition }) {
+  const mySeq = ++seq;
   $('current').textContent = path || 'no file open';
-  if (!path) { pagesEl.replaceChildren(); return; }
+  if (!path) { viewer.clear(); return; }
   setStatus('loading…');
-  let next;
+  let opened;
   try {
-    const res = await fetch('/api/file?path=' + encodeURIComponent(path));
-    if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
-    const bytes = new Uint8Array(await res.arrayBuffer());
-    if (seq !== loadSeq) return;
-    next = new HwpDocument(bytes);
+    opened = await call(`open:${mySeq}`, { type: 'open', seq: mySeq, path });
+    await loadFonts(opened.fontNames); // the same faces for display that the worker measured with
   } catch (err) {
-    // A save caught mid-write fails to parse; the watcher's next event retries.
-    if (seq === loadSeq) setStatus('failed: ' + (err?.message ?? err), 'bad');
+    if (mySeq === seq) setStatus('failed: ' + err.message, 'bad');
     return;
   }
-  const pages = [];
-  for (let i = 0; i < next.pageCount(); i++) {
-    const div = document.createElement('div');
-    div.className = 'page';
-    div.dataset.page = String(i);
-    div.innerHTML = scopeSvgIds(next.renderPageSvg(i), `p${i}-`);
-    pages.push(div);
-  }
-  const scrollTop = pagesEl.scrollTop;
-  const scrollLeft = pagesEl.scrollLeft;
-  pagesEl.replaceChildren(...pages);
-  unstretchGlyphs(pagesEl);
-  if (keepScroll) { pagesEl.scrollTop = scrollTop; pagesEl.scrollLeft = scrollLeft; }
-  else pagesEl.scrollTop = 0;
-  doc?.free();
-  doc = next;
+  if (mySeq !== seq) return;
+  viewer.setDocument(opened.pages, { keepPosition });
   revision++;
   document.body.dataset.revision = String(revision);
-  setStatus(`${pages.length} pages · updated ${new Date().toLocaleTimeString()}`, 'ok');
+  const missing = opened.missingFonts;
+  setStatus(
+    `${opened.pages.length} pages · updated ${new Date().toLocaleTimeString()}${missing.length ? ` · ${missing.length} fonts missing` : ''}`,
+    missing.length ? '' : 'ok',
+    missing.length ? 'Not found in the font folders (rhwp substitutes them): ' + missing.join(', ') : '');
 }
 
-window.addEventListener('hashchange', () => { renderFileList(); load(currentPath(), { keepScroll: false }); });
+window.addEventListener('hashchange', () => { renderFileList(); load(currentPath(), { keepPosition: false }); });
 
 const events = new EventSource('/api/events');
 events.addEventListener('change', (e) => {
-  if (JSON.parse(e.data).path === currentPath()) load(currentPath(), { keepScroll: true });
+  if (JSON.parse(e.data).path === currentPath()) load(currentPath(), { keepPosition: true });
 });
 events.addEventListener('files', (e) => {
   files = JSON.parse(e.data).files;
@@ -123,11 +115,11 @@ events.addEventListener('files', (e) => {
 // After a dropped connection (e.g. server restart) changes may have been missed.
 let connectedOnce = false;
 events.addEventListener('open', () => {
-  if (connectedOnce) { refreshFiles(); load(currentPath(), { keepScroll: true }); }
+  if (connectedOnce) { refreshFiles(); load(currentPath(), { keepPosition: true }); }
   connectedOnce = true;
 });
 events.addEventListener('error', () => setStatus('disconnected, retrying…', 'bad'));
 
 await refreshFiles();
 if (!currentPath() && files.length) location.hash = '#/' + encodeURI(files[0]);
-else load(currentPath(), { keepScroll: false });
+else load(currentPath(), { keepPosition: false });

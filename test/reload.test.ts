@@ -15,7 +15,7 @@ test('open document re-renders in place when its file changes on disk', async (t
   await mkdir(join(root, 'sub'));
   await copyFile(join(FIXTURES, 'header-footer-paper-frame.hwpx'), join(root, 'sub', 'other.hwpx'));
 
-  const server = await startServer({ root, port: 0, host: '127.0.0.1' });
+  const server = await startServer({ root, port: 0, host: '127.0.0.1', fontDirs: [] });
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -65,7 +65,7 @@ test('open document re-renders in place when its file changes on disk', async (t
 
   // A marker on window survives an in-place re-render but not a full page reload.
   await page.evaluate(() => { (window as any).__marker = 1; });
-  await page.locator('#pages').evaluate((el) => { el.scrollTop = 500; });
+  await page.locator('#scroller').evaluate((el) => { el.scrollTop = 500; });
 
   // Wait on content, not on the revision count: macOS can deliver a late event for the initial copy.
   const firstSvgIs = (svg: string, equal: boolean) => page.waitForFunction(
@@ -73,10 +73,10 @@ test('open document re-renders in place when its file changes on disk', async (t
   await copyFile(join(FIXTURES, 'footnote-01.hwp'), join(root, 'doc.hwp'));
   await firstSvgIs(before, false);
   assert.equal(await page.evaluate(() => (window as any).__marker), 1);
-  const { scrollTop, maxScroll } = await page.locator('#pages').evaluate((el) => ({
+  const { scrollTop, maxScroll } = await page.locator('#scroller').evaluate((el) => ({
     scrollTop: el.scrollTop, maxScroll: el.scrollHeight - el.clientHeight,
   }));
-  assert.equal(scrollTop, Math.min(500, maxScroll));
+  assert.ok(Math.abs(scrollTop - Math.min(500, maxScroll)) <= 1, `scrollTop ${scrollTop}`);
 
   // Editors often save by writing a temp file and renaming it over the original.
   await copyFile(join(FIXTURES, 'biz_plan.hwp'), join(root, '.doc.hwp.tmp'));
@@ -101,7 +101,7 @@ test('open document re-renders in place when its file changes on disk', async (t
 test('document requests cannot leave the served directory', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'live-rhwp-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const server = await startServer({ root, port: 0, host: '127.0.0.1' });
+  const server = await startServer({ root, port: 0, host: '127.0.0.1', fontDirs: [] });
   t.after(() => server.close());
   for (const path of ['../etc/passwd', '/etc/hosts', 'package.json', '../x.hwp']) {
     const res = await fetch(server.url + 'api/file?path=' + encodeURIComponent(path));

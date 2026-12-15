@@ -32,17 +32,30 @@ body {
 #files .empty { padding: 3px 14px; color: var(--text-light); }
 main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
 #bar {
-  display: flex; justify-content: space-between; gap: 16px;
-  padding: 12px 16px; border-bottom: 1px solid var(--rule);
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 8px 16px; border-bottom: 1px solid var(--rule);
 }
-#current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#status { color: var(--text-light); white-space: nowrap; }
+#current { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 0; min-width: 0; }
+#controls { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#controls button, #controls select, #page-input {
+  font: inherit; color: var(--text); background: var(--bg-alt);
+  border: 1px solid var(--rule-firm); border-radius: 3px; height: 26px;
+}
+#controls button { width: 26px; cursor: pointer; }
+#controls button:hover { border-color: var(--accent-ink); }
+#page-input { width: 3.5em; text-align: right; padding: 0 4px; }
+#pager { color: var(--text-light); margin-right: 10px; }
+#status { color: var(--text-light); white-space: nowrap; flex: 1 1 0; text-align: right; overflow: hidden; text-overflow: ellipsis; }
 #status.ok { color: var(--ok); }
 #status.bad { color: var(--bad); }
-#pages { flex: 1; overflow: auto; padding: 24px; background: var(--bg-alt); }
+#scroller { position: relative; flex: 1; overflow: auto; background: var(--bg-alt); overscroll-behavior: contain; }
+.pages {
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+  width: max-content; min-width: 100%; padding: 16px;
+}
 /* Pages stay paper-white in both themes: the SVG is the document as printed. */
 .page {
-  width: fit-content; margin: 0 auto 24px; background: #fff;
-  box-shadow: 0 0 0 1px var(--rule-firm);
+  width: calc(var(--w) * var(--zoom) * 1px); height: calc(var(--h) * var(--zoom) * 1px);
+  flex: none; background: #fff; box-shadow: 0 0 0 1px var(--rule-firm);
 }
-.page svg { display: block; }
+.page svg { display: block; width: 100%; height: 100%; }
