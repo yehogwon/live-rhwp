@@ -67,7 +67,8 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
     '/rhwp/rhwp_bg.wasm': join(rhwpDir, 'rhwp_bg.wasm'),
   };
   const fonts: FontFaceEntry[] = await scanFonts(fontDirs);
-  const fontList = JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic })));
+  // version: part of each font URL, so copies cached before a repair change are not reused.
+  const fontList = JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic, version: FONT_REPAIR_VERSION })));
   const substitution = JSON.stringify(await readHancomSubstitution());
   const clients = new Set<ServerResponse>();
   const broadcast = (event: string, data: unknown) => {

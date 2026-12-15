@@ -49,7 +49,7 @@ export async function hancomSubstitute(name) {
 }
 
 function bytesOf(face) {
-  if (!faceBytes.has(face.id)) faceBytes.set(face.id, fetch('/api/fonts/' + face.id).then((r) => r.arrayBuffer()));
+  if (!faceBytes.has(face.id)) faceBytes.set(face.id, fetch(`/api/fonts/${face.id}?v=${face.version}`).then((r) => r.arrayBuffer()));
   return faceBytes.get(face.id);
 }
 
