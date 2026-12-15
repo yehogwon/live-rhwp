@@ -1,6 +1,7 @@
 // Supplies the document's real font files to the browser and to rhwp's layout, as rhwp Studio does for host fonts.
 
 let catalog = null; // name (lowercased) -> faces, in the server's search order
+let substitution = null; // Hancom's own table: { subst: {name: [names]}, defaults: [names] }
 const faceBytes = new Map(); // face id -> Promise<ArrayBuffer>
 const registered = new Set(); // "name|faceId" already added to document.fonts
 /** Faces the browser refused to load; the document falls back to other fonts for them. */
@@ -20,6 +21,31 @@ async function loadCatalog() {
     }
   }
   return catalog;
+}
+
+async function loadSubstitution() {
+  substitution ??= await (await fetch('/api/font-substitution')).json();
+  return substitution;
+}
+
+/**
+ * The installed family Hancom draws in place of a font it does not have: its substitution chain
+ * first, then its default fonts. null when nothing applies.
+ */
+export async function hancomSubstitute(name) {
+  const [cat, { subst, defaults }] = await Promise.all([loadCatalog(), loadSubstitution()]);
+  const seen = new Set();
+  const walk = (n) => {
+    if (seen.has(n)) return null;
+    seen.add(n);
+    for (const next of subst[n] ?? []) {
+      if (cat.has(next.toLowerCase())) return next;
+      const deeper = walk(next);
+      if (deeper) return deeper;
+    }
+    return null;
+  };
+  return walk(name) ?? defaults.find((d) => cat.has(d.toLowerCase())) ?? null;
 }
 
 function bytesOf(face) {
@@ -45,21 +71,27 @@ export function requestedNames(doc) {
   return { plan, names: [...names] };
 }
 
-/** The document's own font faces (not aliases or substitutes) that no searched font directory has. */
-export async function missingSourceFonts(doc) {
+/** The document's own font faces (not aliases) that no searched font directory has, with Hancom's substitute. */
+export async function unavailableSourceFonts(doc) {
   const cat = await loadCatalog();
   const { plan } = requestedNames(doc);
-  return [...new Set(plan.requests.filter((r) => ![r.source, ...r.primary].some((n) => cat.has(n.toLowerCase()))).map((r) => r.source))];
+  const sources = [...new Set(plan.requests.filter((r) => ![r.source, ...r.primary].some((n) => cat.has(n.toLowerCase()))).map((r) => r.source))];
+  return Promise.all(sources.map(async (source) => ({ source, substitute: await hancomSubstitute(source) })));
 }
 
 /**
  * Registers every catalog face matching names under those names, in this realm (window or worker).
  * Resolves true when a font was added that was not there before.
  */
-export async function loadFonts(names) {
+export async function loadFonts(names, substitutes = []) {
   const cat = await loadCatalog();
   let added = false;
-  await Promise.all(names.flatMap((name) => (cat.get(name.toLowerCase()) ?? []).map(async (face) => {
+  // A font that is not installed is drawn with Hancom's substitute, registered under its own name.
+  const pairs = [
+    ...names.flatMap((name) => (cat.get(name.toLowerCase()) ?? []).map((face) => [name, face])),
+    ...substitutes.filter((s) => s.substitute).flatMap(({ source, substitute }) => (cat.get(substitute.toLowerCase()) ?? []).map((face) => [source, face])),
+  ];
+  await Promise.all(pairs.map(async ([name, face]) => {
     const key = name + '|' + face.id;
     if (registered.has(key)) return;
     registered.add(key);
@@ -72,7 +104,7 @@ export async function loadFonts(names) {
     }
     (globalThis.document?.fonts ?? self.fonts).add(font);
     added = true;
-  })));
+  }));
   return added;
 }
 

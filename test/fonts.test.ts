@@ -2,11 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { chromium } from 'playwright';
-import { readFaceBytes, scanFonts } from '../src/fonts.ts';
+import { defaultFontDirs, readFaceBytes, readHancomSubstitution, scanFonts } from '../src/fonts.ts';
+import { startServer } from '../src/server.ts';
 
 const HANCOM_FONTS = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF/Install';
+const FIXTURES = new URL('./fixtures/', import.meta.url).pathname;
+const noHancom = !existsSync(HANCOM_FONTS) && 'Hancom Office not installed';
 
-test('Hancom-bundled 한컴바탕 draws whole syllables in Chromium after repair', { skip: !existsSync(HANCOM_FONTS) && 'Hancom Office not installed' }, async (t) => {
+test('Hancom-bundled 한컴바탕 draws whole syllables in Chromium after repair', { skip: noHancom }, async (t) => {
   const faces = await scanFonts([HANCOM_FONTS]);
   const face = faces.find((f) => f.families.includes('한컴바탕'));
   assert.ok(face, '한컴바탕 not found');
@@ -51,4 +54,35 @@ test('collection faces are served standalone and load in Chromium', { skip: !exi
     return font.status;
   }, bytes.toString('base64'));
   assert.equal(ok, 'loaded');
+});
+
+test("Hancom's substitution table resolves HFT-only fonts to installed ones", { skip: noHancom }, async (t) => {
+  const table = await readHancomSubstitution();
+  assert.deepEqual(table.subst['한양신명조']?.[0], 'HY신명조');
+  assert.equal(table.defaults[0], '함초롬돋움');
+  const server = await startServer({ root: FIXTURES, port: 0, host: '127.0.0.1', fontDirs: defaultFontDirs() });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.goto(server.url + 'api/files');
+  const resolved = await page.evaluate(async () => {
+    const fontsModule = '/fonts.js'; // a browser URL, resolved by the page
+    const { hancomSubstitute } = await import(fontsModule);
+    return Object.fromEntries(await Promise.all(['한양신명조', '한양견고딕', '신명 신문명조', '-윤고딕120'].map(async (n) => [n, await hancomSubstitute(n)])));
+  });
+  // 한양신명조 -> HY신명조 (not installed) -> 함초롬바탕; unknown fonts take Hancom's first installed default.
+  assert.deepEqual(resolved, { '한양신명조': '함초롬바탕', '한양견고딕': 'HY견고딕', '신명 신문명조': '휴먼명조', '-윤고딕120': '함초롬돋움' });
+});
+
+test('font responses revalidate with an ETag', { skip: noHancom }, async (t) => {
+  const server = await startServer({ root: FIXTURES, port: 0, host: '127.0.0.1', fontDirs: [HANCOM_FONTS] });
+  t.after(() => server.close());
+  const first = await fetch(server.url + 'api/fonts/0');
+  assert.equal(first.headers.get('cache-control'), 'no-cache');
+  const etag = first.headers.get('etag');
+  assert.ok(etag);
+  await first.arrayBuffer();
+  const again = await fetch(server.url + 'api/fonts/0', { headers: { 'If-None-Match': etag } });
+  assert.equal(again.status, 304);
 });

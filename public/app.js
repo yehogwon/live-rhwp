@@ -90,7 +90,7 @@ async function load(path, { keepPosition }) {
   let opened;
   try {
     opened = await call(`open:${mySeq}`, { type: 'open', seq: mySeq, path });
-    await loadFonts(opened.fontNames); // the same faces for display that the worker measured with
+    await loadFonts(opened.fontNames, opened.unavailableFonts); // the same faces for display that the worker measured with
   } catch (err) {
     if (mySeq === seq) setStatus('failed: ' + err.message, 'bad');
     return;
@@ -100,11 +100,19 @@ async function load(path, { keepPosition }) {
   $('memos-toggle').hidden = opened.memos.length === 0;
   revision++;
   document.body.dataset.revision = String(revision);
-  const missing = opened.missingFonts;
+  const substituted = opened.unavailableFonts.filter((f) => f.substitute);
+  const missing = opened.unavailableFonts.filter((f) => !f.substitute);
+  const notes = [
+    substituted.length && `${substituted.length} fonts substituted`,
+    missing.length && `${missing.length} fonts missing`,
+  ].filter(Boolean);
   setStatus(
-    `${opened.pages.length} pages · updated ${new Date().toLocaleTimeString()}${missing.length ? ` · ${missing.length} fonts missing` : ''}`,
+    `${opened.pages.length} pages · updated ${new Date().toLocaleTimeString()}${notes.map((n) => ' · ' + n).join('')}`,
     missing.length ? '' : 'ok',
-    missing.length ? 'Not found in the font folders (rhwp substitutes them): ' + missing.join(', ') : '');
+    [
+      substituted.length && "Drawn with Hancom's own substitute (the original is a Hancom .HFT font or not installed):\n" + substituted.map((f) => `  ${f.source} → ${f.substitute}`).join('\n'),
+      missing.length && 'No font or substitute found: ' + missing.map((f) => f.source).join(', '),
+    ].filter(Boolean).join('\n'));
 }
 
 window.addEventListener('hashchange', () => { renderFileList(); load(currentPath(), { keepPosition: false }); });

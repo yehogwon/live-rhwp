@@ -4,7 +4,7 @@ import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path
 import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { isDocument, listDocuments, watchDocuments } from './watch.ts';
-import { readFaceBytes, scanFonts, type FontFaceEntry } from './fonts.ts';
+import { FONT_REPAIR_VERSION, fontFileMtime, readFaceBytes, readHancomSubstitution, scanFonts, type FontFaceEntry } from './fonts.ts';
 
 const PUBLIC_DIR = fileURLToPath(new URL('../public/', import.meta.url));
 /** The @rhwp/core npm package; --rhwp points at another wasm-pack build instead. */
@@ -65,6 +65,7 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
   };
   const fonts: FontFaceEntry[] = await scanFonts(fontDirs);
   const fontList = JSON.stringify(fonts.map(({ id, families, weight, italic }) => ({ id, families, weight, italic })));
+  const substitution = JSON.stringify(await readHancomSubstitution());
   const clients = new Set<ServerResponse>();
   const broadcast = (event: string, data: unknown) => {
     const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
@@ -90,12 +91,16 @@ export async function startServer({ root, port, host, fontDirs, rhwpDir = DEFAUL
         return send(res, 200, JSON.stringify({ root, files: listDocuments(root) }), 'application/json');
       }
       if (url.pathname === '/api/fonts') return send(res, 200, fontList, 'application/json');
+      if (url.pathname === '/api/font-substitution') return send(res, 200, substitution, 'application/json');
       const fontMatch = /^\/api\/fonts\/(\d+)$/.exec(url.pathname);
       if (fontMatch) {
         const face = fonts[Number(fontMatch[1])];
         if (!face) return send(res, 404, 'no such font', 'text/plain');
+        // Ids are catalog positions and repairs change the bytes, so the browser must revalidate.
+        const etag = `"${FONT_REPAIR_VERSION}-${Buffer.from(face.file).toString('base64url')}-${face.index}-${Math.round(await fontFileMtime(face))}"`;
+        if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-cache' }); return res.end(); }
         const bytes = await readFaceBytes(face); // before any header, so a failure can still answer 500
-        res.writeHead(200, { 'Content-Type': 'font/ttf', 'Cache-Control': 'max-age=3600' });
+        res.writeHead(200, { 'Content-Type': 'font/ttf', 'Cache-Control': 'no-cache', ETag: etag });
         return res.end(bytes);
       }
       if (url.pathname === '/api/file') {

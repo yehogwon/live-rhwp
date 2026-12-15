@@ -14,6 +14,38 @@ export interface FontFaceEntry {
 
 const FONT_EXTENSIONS = new Set(['.ttf', '.otf', '.ttc']);
 const HANCOM_APP = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/TTF';
+const HANCOM_FONT_INFO = '/Applications/Hancom Office HWP.app/Contents/Resources/Hnc/Shared/Fonts/fontinfo.dat';
+
+/** Hancom's own font substitution: what it draws when a document font is not installed. */
+export interface FontSubstitution {
+  /** source name -> substitutes, in Hancom's order ([Subst Fonts - Hangul]) */
+  subst: Record<string, string[]>;
+  /** fallback when no substitute is installed ([Default Fonts KOR] Hangul) */
+  defaults: string[];
+}
+
+/** Reads fontinfo.dat (UTF-16LE ini) from Hancom Office if installed; empty tables otherwise. */
+export async function readHancomSubstitution(path = HANCOM_FONT_INFO): Promise<FontSubstitution> {
+  let text: string;
+  try { text = (await readFile(path)).toString('utf16le'); } catch { return { subst: {}, defaults: [] }; }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1); // byte order mark
+  const result: FontSubstitution = { subst: {}, defaults: [] };
+  let section = '';
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith(';')) continue;
+    if (line.startsWith('[')) { section = line; continue; }
+    // Entries are "name,kind=name,kind" with kind H (Hancom HFT) or T (TrueType).
+    if (section === '[Subst Fonts - Hangul]') {
+      const [from, to] = line.split('=');
+      const source = from?.split(',')[0]?.trim(), target = to?.split(',')[0]?.trim();
+      if (source && target) (result.subst[source] ??= []).push(target);
+    } else if (section === '[Default Fonts KOR]' && line.startsWith('Hangul=')) {
+      result.defaults = line.slice(7).split(',').filter((_, i) => i % 2 === 0).map((s) => s.trim()).filter(Boolean);
+    }
+  }
+  return result;
+}
 const OFFICE_APPS = ['Word', 'Excel', 'PowerPoint', 'Outlook', 'OneNote']
   .map((app) => `/Applications/Microsoft ${app}.app/Contents/Resources/DFonts`);
 
@@ -108,6 +140,9 @@ export async function scanFonts(dirs: string[]): Promise<FontFaceEntry[]> {
   }
   return faces;
 }
+
+/** Bump when readFaceBytes changes its output, so browsers drop cached copies. */
+export const FONT_REPAIR_VERSION = 3;
 
 // Embedded bitmap strikes: browsers' font sanitizers reject the ones in older Korean fonts, and only outlines are drawn anyway.
 const DROPPED_TABLES = new Set(['EBDT', 'EBLC', 'EBSC']);
